@@ -192,9 +192,9 @@ $('#viewer').addEventListener('click',e=>{
 $('#sz').oninput=e=>{if(st.pl){st.pl.w=+e.target.value;drawOv()}};
 
 // --- Image de signature ---
-function setSig(blob,w,h){
+function setSig(buf,w,h){
   if(st.sig)URL.revokeObjectURL(st.sig.url);
-  st.sig={blob,w,h,url:URL.createObjectURL(blob)};
+  st.sig={buf,w,h,url:URL.createObjectURL(new Blob([buf],{type:'image/png'}))};
   const p=$('#sigprev');p.src=st.sig.url;p.style.display='block';$('#nSig').textContent='enregistrée';$('#nSig').classList.add('set');
   drawOv();labels();
 }
@@ -210,8 +210,9 @@ $('#sigfile').onchange=async e=>{
       x.putImageData(d,0,0);
     }
     const blob=await new Promise(r=>c.toBlob(r,'image/png'));
-    await kv('set','sig',{blob,w:c.width,h:c.height});
-    setSig(blob,c.width,c.height);say('Signature enregistrée sur ce poste.','ok');
+    const buf=await blob.arrayBuffer();
+    await kv('set','sig',{buf:buf.slice(0),w:c.width,h:c.height});
+    setSig(buf,c.width,c.height);say('Signature enregistrée sur ce poste.','ok');
   }catch(err){say('Image illisible : '+err.message,'err')}
   e.target.value='';
 };
@@ -227,7 +228,7 @@ async function sign(){
     let exists=true;try{await st.dst.getFileHandle(out)}catch{exists=false}
     if(exists&&!confirm(`« ${out} » existe déjà dans Destination. Le remplacer ?`))return;
     const doc=await PDFLib.PDFDocument.load(st.bytes,{ignoreEncryption:true});
-    const img=await doc.embedPng(await st.sig.blob.arrayBuffer());
+    const img=await doc.embedPng(st.sig.buf.slice(0));
     const pl=st.pl,h=pl.w*st.sig.h/st.sig.w;
     doc.getPage(pl.page).drawImage(img,{x:pl.x,y:pl.y,width:pl.w,height:h});
     const bytes=await doc.save();
@@ -257,7 +258,7 @@ $('#bSign').onclick=sign;
   }
   try{
     st.src=await kv('get','src')||null;st.dst=await kv('get','dst')||null;
-    const s=await kv('get','sig');if(s)setSig(s.blob,s.w,s.h);
+    const s=await kv('get','sig');if(s&&s.buf)setSig(s.buf,s.w,s.h);
     labels();
     if(st.src){
       if(await st.src.queryPermission({mode:'readwrite'})==='granted')await list();
