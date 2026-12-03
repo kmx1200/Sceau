@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Signature de PDF</title>
+<title>ATDSE Signature de PDF</title>
 <style>
 :root{--bg:#e9ecef;--panel:#fff;--ink:#1d2733;--mut:#667385;--acc:#0a5c8f;--acc2:#084a74;--ok:#1b7a4b;--err:#b3261e;--bd:#d3d8de}
 *{box-sizing:border-box}
@@ -47,7 +47,7 @@ canvas{display:block}
 </head>
 <body>
 <aside>
-  <div><h1>Signature de PDF</h1><div class="empty" id="support"></div></div>
+  <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div></div>
 
   <section>
     <h2>Dossiers</h2>
@@ -81,7 +81,7 @@ canvas{display:block}
 <main>
   <div id="bar">
     <div id="cur">Aucun document ouvert</div>
-    <div class="sz"><label for="sz">Taille de la signature</label><input type="range" id="sz" min="60" max="320" value="140"></div>
+    <div class="sz"><label for="sz">Taille de la signature</label><input type="range" id="sz" min="0" max="1000" step="1" value="544"></div>
     <button id="bSign" class="main" disabled>Signer et déplacer</button>
   </div>
   <div id="viewer"><div id="hint">Sélectionnez un PDF dans la liste. La signature se place automatiquement au-dessus du nom de référence ; faites-la glisser, ou cliquez sur la page pour la déplacer.</div></div>
@@ -95,6 +95,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/p
 const $=s=>document.querySelector(s);
 const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0};
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+const szW=()=>40*Math.pow(10,$('#sz').value/1000);
 const say=(t,c='')=>{const s=$('#status');s.textContent=t;s.className=c};
 
 // --- Stockage local (dossiers + signature) ---
@@ -158,7 +159,7 @@ async function openFile(name){
       }
     }
     if(tok!==st.tok)return;
-    const w=+$('#sz').value;
+    const w=szW();
     if(found){
       const h=w*(st.sig?st.sig.h/st.sig.w:.4);
       st.pl={page:found.page,w,x:found.x+found.w/2-w/2,y:found.y+found.h*.85};
@@ -192,11 +193,23 @@ $('#viewer').addEventListener('pointerdown',e=>{
 $('#viewer').addEventListener('click',e=>{
   const d=e.target.closest('.page');if(!d||e.target.classList.contains('sig')||!st.sig)return;
   const i=st.pages.findIndex(p=>p.el===d),pg=st.pages[i],r=d.getBoundingClientRect();
-  const w=+$('#sz').value,h=w*st.sig.h/st.sig.w;
+  const w=szW(),h=w*st.sig.h/st.sig.w;
   st.pl={page:i,w,x:(e.clientX-r.left)/pg.sc-w/2,y:pg.hPt-(e.clientY-r.top)/pg.sc-h/2};
   drawOv();labels();
 });
-$('#sz').oninput=e=>{if(st.pl){st.pl.w=+e.target.value;drawOv()}};
+function setW(nw){
+  const pl=st.pl;if(!pl||!st.sig)return;
+  nw=Math.min(400,Math.max(40,nw));
+  const r=st.sig.h/st.sig.w,cx=pl.x+pl.w/2,cy=pl.y+pl.w*r/2;
+  pl.w=nw;pl.x=cx-nw/2;pl.y=cy-nw*r/2;drawOv();
+}
+$('#sz').oninput=()=>setW(szW());
+$('#viewer').addEventListener('wheel',e=>{
+  if(!e.target.classList.contains('sig')||!st.pl)return;
+  e.preventDefault();
+  setW(st.pl.w*(e.deltaY<0?1.03:1/1.03));
+  $('#sz').value=Math.round(1000*Math.log10(st.pl.w/40));
+},{passive:false});
 
 // --- Image de signature ---
 function setSig(buf,w,h){
