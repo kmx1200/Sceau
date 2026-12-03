@@ -62,7 +62,7 @@ canvas{display:block}
     <label class="chk" style="margin-top:6px"><input type="checkbox" id="tr" checked>Rendre le fond blanc transparent</label>
     <input type="file" id="sigfile" accept="image/png,image/jpeg,image/webp" hidden>
     <div style="margin-top:10px;font-size:13px">Nom de référence (la signature se place au-dessus)</div>
-    <input type="text" id="ref" value="Bernard GASSMANN">
+    <div class="row"><input type="text" id="ref" value="Bernard GASSMANN"><button id="bRef2" title="Relancer la recherche du nom sur le document ouvert">Replacer</button></div>
   </section>
 
   <section>
@@ -258,7 +258,9 @@ $('#bDst').onclick=()=>pickDir('dst');
 $('#bRef').onclick=list;
 $('#bSign').onclick=sign;
 try{$('#ref').value=localStorage.getItem('ref')||'Bernard GASSMANN'}catch{}
-$('#ref').onchange=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur)};
+const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur);else say('Ouvrez d\'abord un PDF.','err')};
+$('#bRef2').onclick=replace;
+$('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
 (async()=>{
   if(!window.showDirectoryPicker){
     $('#support').textContent='Navigateur non compatible : utilisez Microsoft Edge ou Google Chrome.';
