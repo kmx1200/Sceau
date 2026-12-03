@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ATDSE Signature de PDF</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0a5c8f">
+<link rel="icon" href="icons/icon-192.png">
 <style>
 :root{--bg:#e9ecef;--panel:#fff;--ink:#1d2733;--mut:#667385;--acc:#0a5c8f;--acc2:#084a74;--ok:#1b7a4b;--err:#b3261e;--bd:#d3d8de}
 *{box-sizing:border-box}
@@ -47,7 +50,8 @@ canvas{display:block}
 </head>
 <body>
 <aside>
-  <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div></div>
+  <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
+    <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <section>
     <h2>Dossiers</h2>
@@ -88,10 +92,10 @@ canvas{display:block}
 </main>
 <div id="status"></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="libs/pdf.min.js"></script>
+<script src="libs/pdf-lib.min.js"></script>
 <script>
-pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+pdfjsLib.GlobalWorkerOptions.workerSrc='libs/pdf.worker.min.js';
 const $=s=>document.querySelector(s);
 const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0};
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
@@ -270,6 +274,11 @@ $('#bSrc').onclick=()=>pickDir('src');
 $('#bDst').onclick=()=>pickDir('dst');
 $('#bRef').onclick=list;
 $('#bSign').onclick=sign;
+let ip=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ip=e;$('#bInstall').hidden=false});
+$('#bInstall').onclick=async()=>{if(!ip)return;ip.prompt();await ip.userChoice;ip=null;$('#bInstall').hidden=true};
+addEventListener('appinstalled',()=>{$('#bInstall').hidden=true});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 try{$('#ref').value=localStorage.getItem('ref')||'Bernard GASSMANN'}catch{}
 const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur);else say('Ouvrez d\'abord un PDF.','err')};
 $('#bRef2').onclick=replace;
