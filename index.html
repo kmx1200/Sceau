@@ -76,6 +76,13 @@ canvas{display:block}
     <input type="text" id="suffix" placeholder="aucun (ex. _signé)">
   </section>
 
+  <section>
+    <h2>Notification</h2>
+    <div style="font-size:13px">Destinataires (séparés par « ; »)</div>
+    <input type="text" id="to" placeholder="nom@exemple.fr; autre@exemple.fr">
+    <button id="bMail" style="margin-top:8px" disabled>Notifier par e-mail</button>
+  </section>
+
   <section style="min-height:0">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">PDF à signer <span id="count"></span></h2><button id="bRef">Actualiser</button></div>
     <ul id="files"><li class="empty">Choisissez le dossier Source.</li></ul>
@@ -97,7 +104,7 @@ canvas{display:block}
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc='libs/pdf.worker.min.js';
 const $=s=>document.querySelector(s);
-const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0};
+const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0,signed:[]};
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const szW=()=>40*Math.pow(10,$('#sz').value/1000);
 const say=(t,c='')=>{const s=$('#status');s.textContent=t;s.className=c};
@@ -257,13 +264,13 @@ async function sign(){
     doc.getPage(pl.page).drawImage(img,{x:pl.x,y:pl.y,width:pl.w,height:h});
     const bytes=await doc.save();
     const w=await(await st.dst.getFileHandle(out,{create:true})).createWritable();
-    await w.write(bytes);await w.close();
+    await w.write(bytes);await w.close();st.signed.push(out);mailBtn();
     const idx=st.files.indexOf(name);
     if($('#del').checked){await st.src.removeEntry(name);await list()}else{st.done.add(name);renderList()}
     say(`« ${out} » signé et enregistré dans ${st.dst.name}.`,'ok');
     const next=$('#del').checked?st.files[idx]:st.files[idx+1];
     if(next)await openFile(next);
-    else{st.cur=null;st.pl=null;$('#cur').textContent='Aucun document ouvert';$('#viewer').innerHTML='<div id="hint">Plus aucun document à signer.</div>';labels()}
+    else{st.cur=null;st.pl=null;$('#bMail').classList.add('main');$('#cur').textContent='Aucun document ouvert';$('#viewer').innerHTML='<div id="hint">Tous les documents sont signés. Vous pouvez prévenir les destinataires avec « Notifier par e-mail ».</div>';labels()}
     say(`« ${out} » signé et enregistré dans ${st.dst.name}.`,'ok');
   }catch(e){say('Échec : '+e.message,'err')}
   finally{labels()}
@@ -273,6 +280,17 @@ async function sign(){
 $('#bSrc').onclick=()=>pickDir('src');
 $('#bDst').onclick=()=>pickDir('dst');
 $('#bRef').onclick=list;
+function mailBtn(){const b=$('#bMail');b.disabled=!st.signed.length;b.textContent=st.signed.length?`Notifier par e-mail (${st.signed.length})`:'Notifier par e-mail'}
+$('#bMail').onclick=()=>{
+  const to=$('#to').value.split(/[;,]/).map(s=>s.trim()).filter(Boolean).join(';');
+  try{localStorage.setItem('to',$('#to').value.trim())}catch{}
+  if(!to){say('Saisissez au moins un destinataire.','err');$('#to').focus();return}
+  const n=st.signed.length,d=st.dst?st.dst.name:'Destination';
+  const mk=k=>`Bonjour,\r\n\r\n${n>1?n+' documents ont été signés et sont disponibles':'1 document a été signé et est disponible'} dans le dossier « ${d} » :\r\n`+st.signed.slice(0,k).map(x=>'- '+x).join('\r\n')+(k<n?`\r\n- … et ${n-k} autre(s)`:'')+'\r\n\r\nCordialement';
+  let k=n;while(k>1&&encodeURIComponent(mk(k)).length>1500)k--;
+  location.href=`mailto:${to}?subject=${encodeURIComponent(n>1?'Documents signés':'Document signé')}&body=${encodeURIComponent(mk(k))}`;
+  st.signed=[];$('#bMail').classList.remove('main');mailBtn();
+};
 $('#bSign').onclick=sign;
 let ip=null;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();ip=e;$('#bInstall').hidden=false});
@@ -280,6 +298,7 @@ $('#bInstall').onclick=async()=>{if(!ip)return;ip.prompt();await ip.userChoice;i
 addEventListener('appinstalled',()=>{$('#bInstall').hidden=true});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 try{$('#ref').value=localStorage.getItem('ref')||'Bernard GASSMANN'}catch{}
+try{$('#to').value=localStorage.getItem('to')||''}catch{}
 const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur);else say('Ouvrez d\'abord un PDF.','err')};
 $('#bRef2').onclick=replace;
 $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
