@@ -61,6 +61,8 @@ canvas{display:block}
     <img id="sigprev" alt="Aperçu de la signature">
     <label class="chk" style="margin-top:6px"><input type="checkbox" id="tr" checked>Rendre le fond blanc transparent</label>
     <input type="file" id="sigfile" accept="image/png,image/jpeg,image/webp" hidden>
+    <div style="margin-top:10px;font-size:13px">Nom de référence (la signature se place au-dessus)</div>
+    <input type="text" id="ref" value="Bernard GASSMANN">
   </section>
 
   <section>
@@ -82,7 +84,7 @@ canvas{display:block}
     <div class="sz"><label for="sz">Taille de la signature</label><input type="range" id="sz" min="60" max="320" value="140"></div>
     <button id="bSign" class="main" disabled>Signer et déplacer</button>
   </div>
-  <div id="viewer"><div id="hint">Sélectionnez un PDF dans la liste. La signature se place automatiquement au-dessus de « Bernard GASSMANN » ; faites-la glisser, ou cliquez sur la page pour la déplacer.</div></div>
+  <div id="viewer"><div id="hint">Sélectionnez un PDF dans la liste. La signature se place automatiquement au-dessus du nom de référence ; faites-la glisser, ou cliquez sur la page pour la déplacer.</div></div>
 </main>
 <div id="status"></div>
 
@@ -92,6 +94,7 @@ canvas{display:block}
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $=s=>document.querySelector(s);
 const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0};
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const say=(t,c='')=>{const s=$('#status');s.textContent=t;s.className=c};
 
 // --- Stockage local (dossiers + signature) ---
@@ -137,7 +140,7 @@ async function openFile(name){
     st.bytes=buf;
     const pdf=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
     if(tok!==st.tok)return;
-    const v=$('#viewer');v.innerHTML='';st.pages=[];let found=null;
+    const v=$('#viewer');v.innerHTML='';st.pages=[];let found=null;const ref=norm($('#ref').value),last=ref.split(' ').pop();
     const avail=Math.max(300,v.clientWidth-40),r=window.devicePixelRatio||1;
     for(let i=1;i<=pdf.numPages;i++){
       const p=await pdf.getPage(i);if(tok!==st.tok)return;
@@ -148,7 +151,11 @@ async function openFile(name){
       d.append(c);v.append(d);st.pages.push({el:d,sc,wPt,hPt});
       await p.render({canvasContext:c.getContext('2d'),viewport:vp,transform:r!==1?[r,0,0,r,0,0]:null}).promise;
       const tc=await p.getTextContent();
-      for(const it of tc.items) if(/gassmann/i.test(it.str)) found={page:i-1,x:it.transform[4],y:it.transform[5],w:it.width,h:it.height||11};
+      for(const it of tc.items){
+        const s=norm(it.str),o={page:i-1,x:it.transform[4],y:it.transform[5],w:it.width,h:it.height||11};
+        if(ref&&s.includes(ref)){found=o;found.full=true}
+        else if(last&&s.includes(last)&&!(found&&found.full))found=o;
+      }
     }
     if(tok!==st.tok)return;
     const w=+$('#sz').value;
@@ -250,6 +257,8 @@ $('#bSrc').onclick=()=>pickDir('src');
 $('#bDst').onclick=()=>pickDir('dst');
 $('#bRef').onclick=list;
 $('#bSign').onclick=sign;
+try{$('#ref').value=localStorage.getItem('ref')||'Bernard GASSMANN'}catch{}
+$('#ref').onchange=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur)};
 (async()=>{
   if(!window.showDirectoryPicker){
     $('#support').textContent='Navigateur non compatible : utilisez Microsoft Edge ou Google Chrome.';
