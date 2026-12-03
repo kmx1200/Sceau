@@ -21,6 +21,15 @@ button:disabled{opacity:.45;cursor:default}
 button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 button.main{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 button.main:hover:not(:disabled){background:var(--acc2)}
+details#params>summary{cursor:pointer;font-weight:600;padding:8px 10px;border:1px solid var(--bd);border-radius:4px;background:#f6f8fa;list-style:none;display:flex;gap:8px;align-items:center}
+details#params>summary::-webkit-details-marker{display:none}
+details#params>summary::after{content:'▾';color:var(--mut)}
+details#params[open]>summary::after{content:'▴'}
+details#params>summary:focus-visible{outline:2px solid var(--acc)}
+details#params #psum{flex:1;font-weight:400;text-align:right}
+details#params[open] #psum{display:none}
+details#params[open]>summary span:first-child{flex:1}
+.pbody{display:flex;flex-direction:column;gap:14px;margin-top:12px}
 #bMail{background:#e8710a;border-color:#e8710a;color:#fff;font-weight:600}
 #bMail:hover:not(:disabled){background:#c25e06;border-color:#c25e06}
 .row{display:flex;gap:8px;align-items:center}
@@ -55,6 +64,9 @@ canvas{display:block}
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
+  <details id="params" open>
+  <summary><span>Paramètres</span><span id="psum" class="name"></span></summary>
+  <div class="pbody">
   <section>
     <h2>Dossiers</h2>
     <div class="row"><button id="bSrc">Source…</button><span class="name" id="nSrc">non choisi</span></div>
@@ -84,8 +96,9 @@ canvas{display:block}
     <input type="text" id="to" placeholder="nom@exemple.fr; autre@exemple.fr">
     <div style="font-size:13px;margin-top:8px">Chemin du dossier Destination (pour le lien)</div>
     <input type="text" id="dpath" placeholder="\\serveur\partage\Signés ou C:\Dossier">
-    <button id="bMail" style="margin-top:8px" disabled>Notifier par e-mail</button>
   </section>
+  </div></details>
+  <button id="bMail" disabled>Notifier par e-mail</button>
 
   <section style="min-height:0">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">PDF à signer <span id="count"></span></h2><button id="bRef">Actualiser</button></div>
@@ -122,6 +135,7 @@ const perm=async h=>(await h.queryPermission({mode:'readwrite'}))==='granted'||(
 function labels(){
   for(const [k,id] of [['src','#nSrc'],['dst','#nDst']]){const e=$(id);e.textContent=st[k]?st[k].name:'non choisi';e.classList.toggle('set',!!st[k])}
   $('#bSign').disabled=!(st.cur&&st.sig&&st.dst&&st.pl);
+  $('#psum').textContent=st.src&&st.dst?`${st.src.name} → ${st.dst.name}`:'à configurer';
 }
 async function pickDir(k){
   try{const h=await showDirectoryPicker({id:k,mode:'readwrite'});st[k]=h;await kv('set',k,h);labels();if(k==='src')await list()}
@@ -326,6 +340,7 @@ $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
   try{
     st.src=await kv('get','src')||null;st.dst=await kv('get','dst')||null;
     const s=await kv('get','sig');if(s&&s.buf)setSig(s.buf,s.w,s.h);
+    $('#params').open=!(st.src&&st.dst&&s&&s.buf);
     labels();
     if(st.src){
       if(await st.src.queryPermission({mode:'readwrite'})==='granted')await list();
