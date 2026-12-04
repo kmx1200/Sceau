@@ -62,7 +62,7 @@ canvas{display:block}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version du 04/12/2026 – d</div>
+    <div class="empty" id="ver" style="font-size:11px">Version du 04/12/2026 – f</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -182,7 +182,7 @@ function textLines(sec){
 async function docxToPdf(buf){
   st.convWarn=false;
   const host=document.createElement('div');
-  host.style.cssText='position:absolute;left:-20000px;top:0;background:#fff';
+  host.style.cssText='position:absolute;left:-20000px;top:0;background:#fff;line-height:normal';
   document.body.append(host);
   try{
     await docx.renderAsync(buf,host,null,{inWrapper:false,breakPages:true,useBase64URL:true});
@@ -238,6 +238,12 @@ async function docxToPdf(buf){
       }
       host.querySelectorAll('section.docx').forEach(s=>{s.style.zIndex='0'});
     }catch{}
+    // interligne fidèle à Word : la taille du paragraphe suit celle de son texte (sinon la ligne prend la taille par défaut du navigateur)
+    for(const p of host.querySelectorAll('p')){
+      p.style.hyphens='none';p.style.webkitHyphens='none';
+      const sp=[...p.querySelectorAll('span')].filter(s=>s.textContent.trim());
+      if(sp.length)p.style.fontSize=Math.max(...sp.map(s=>parseFloat(getComputedStyle(s).fontSize)))+'px';
+    }
     const pdf=await PDFLib.PDFDocument.create(),font=await pdf.embedFont(PDFLib.StandardFonts.Helvetica);
     for(const sec of secs){
       sec.style.boxShadow='none';sec.style.margin='0';
