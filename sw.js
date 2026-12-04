@@ -1,4 +1,4 @@
-const C='atdse-sign-v1',A=['./','index.html','manifest.webmanifest','libs/pdf.min.js','libs/pdf.worker.min.js','libs/pdf-lib.min.js','icons/icon-192.png','icons/icon-512.png'];
+const C='atdse-sign-v2',A=['./','index.html','manifest.webmanifest','libs/pdf.min.js','libs/pdf.worker.min.js','libs/pdf-lib.min.js','libs/jszip.min.js','libs/docx-preview.min.js','libs/html2canvas.min.js','icons/icon-192.png','icons/icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(A)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>clients.claim()))});
 self.addEventListener('fetch',e=>{

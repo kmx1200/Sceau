@@ -86,8 +86,8 @@ canvas{display:block}
   <section>
     <h2>Après signature</h2>
     <label class="chk"><input type="checkbox" id="del" checked>Retirer l'original du dossier Source (déplacement)</label>
-    <div style="margin-top:8px;font-size:13px">Suffixe du nom de fichier</div>
-    <input type="text" id="suffix" placeholder="aucun (ex. _signé)">
+    <div style="margin-top:8px;font-size:13px">Préfixe du nom de fichier</div>
+    <input type="text" id="prefix" placeholder="aucun (ex. SIGNÉ_)">
   </section>
 
   <section>
@@ -118,6 +118,9 @@ canvas{display:block}
 
 <script src="libs/pdf.min.js"></script>
 <script src="libs/pdf-lib.min.js"></script>
+<script src="libs/jszip.min.js"></script>
+<script src="libs/docx-preview.min.js"></script>
+<script src="libs/html2canvas.min.js"></script>
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc='libs/pdf.worker.min.js';
 const $=s=>document.querySelector(s);
@@ -146,7 +149,7 @@ async function pickDir(k){
 async function list(){
   if(!st.src||!await perm(st.src))return;
   st.files=[];
-  for await(const [n,h] of st.src.entries()) if(h.kind==='file'&&/\.pdf$/i.test(n)) st.files.push(n);
+  for await(const [n,h] of st.src.entries()) if(h.kind==='file'&&/\.(pdf|docx)$/i.test(n)&&!n.startsWith('~$')) st.files.push(n);
   st.files.sort((a,b)=>a.localeCompare(b,'fr',{numeric:true}));
   renderList();
 }
@@ -161,12 +164,70 @@ function renderList(){
   }
 }
 
+// --- Conversion Word (.docx) -> PDF dans le navigateur ---
+function textLines(sec){
+  const out=[],tw=document.createTreeWalker(sec,NodeFilter.SHOW_TEXT),rg=document.createRange();let n,cur=null;
+  while(n=tw.nextNode()){
+    const re=/\S+/g;let m;
+    while(m=re.exec(n.nodeValue)){
+      rg.setStart(n,m.index);rg.setEnd(n,m.index+m[0].length);
+      const b=rg.getBoundingClientRect();if(!b.width)continue;
+      if(cur&&Math.abs(b.bottom-cur.b)<3&&b.left>=cur.r-2&&b.left-cur.r<(cur.b-cur.t)){cur.s+=' '+m[0];cur.r=b.right}
+      else{cur={s:m[0],l:b.left,r:b.right,t:b.top,b:b.bottom};out.push(cur)}
+    }
+  }
+  return out;
+}
+async function docxToPdf(buf){
+  const host=document.createElement('div');
+  host.style.cssText='position:absolute;left:-20000px;top:0;background:#fff';
+  document.body.append(host);
+  try{
+    await docx.renderAsync(buf,host,null,{inWrapper:false,breakPages:true,useBase64URL:true});
+    const secs=[...host.querySelectorAll('section.docx')];
+    if(!secs.length)throw new Error('document Word vide ou illisible');
+    // tableaux déclarés « sans bordure » dans le Word : la bibliothèque ne respecte pas ce réglage
+    try{
+      const xml=await(await JSZip.loadAsync(buf)).file('word/document.xml').async('string');
+      const tcb=/<w:tcBorders>/.test(xml);
+      const none=[...xml.matchAll(/<w:tbl>[\s\S]*?<w:tblPr>([\s\S]*?)<\/w:tblPr>/g)].map(m=>{
+        const b=m[1].match(/<w:tblBorders>[\s\S]*?<\/w:tblBorders>/);
+        return !!b&&!/w:val="(single|double|thick|dotted|dashed|dotDash|triple|wave)/.test(b[0]);
+      });
+      host.querySelectorAll('table').forEach((t,i)=>{
+        if(!none[i])return;
+        t.style.border='none';
+        t.querySelectorAll('td,th').forEach(c=>{if(c.closest('table')===t&&(!tcb||/border-width:\s*0\.25pt/.test(c.style.cssText)))c.style.border='none'});
+      });
+    }catch{}
+    const pdf=await PDFLib.PDFDocument.create(),font=await pdf.embedFont(PDFLib.StandardFonts.Helvetica);
+    for(const sec of secs){
+      sec.style.boxShadow='none';sec.style.margin='0';
+      const R=sec.getBoundingClientRect(),wPt=R.width*.75,hPt=R.height*.75;
+      const cv=await html2canvas(sec,{scale:2,backgroundColor:'#ffffff',useCORS:true,logging:false});
+      const jpg=await new Promise(r=>cv.toBlob(r,'image/jpeg',.92));
+      const img=await pdf.embedJpg(await jpg.arrayBuffer());
+      const pg=pdf.addPage([wPt,hPt]);
+      pg.drawImage(img,{x:0,y:0,width:wPt,height:hPt});
+      // couche de texte invisible : permet de retrouver le nom de référence
+      for(const q of textLines(sec)){
+        const t=q.s.replace(/[^\x20-\x7E\u00A0-\u00FF\u2018\u2019\u201C\u201D\u2013\u2014\u2026\u20AC]/g,'?');
+        const wq=(q.r-q.l)*.75,hq=(q.b-q.t)*.75;let sz=hq*.85;
+        const w0=font.widthOfTextAtSize(t,sz);if(w0>0)sz=Math.min(sz*1.3,Math.max(sz*.7,sz*wq/w0));
+        try{pg.drawText(t,{x:(q.l-R.left)*.75,y:hPt-(q.b-R.top)*.75+hq*.2,size:sz,font,opacity:0})}catch{}
+      }
+    }
+    return await pdf.save();
+  }finally{host.remove()}
+}
+
 // --- Visualisation + repérage du nom ---
 async function openFile(name){
   const tok=++st.tok;st.cur=name;st.pl=null;renderList();
   $('#cur').textContent=name;say('Ouverture…');
   try{
-    const buf=await(await(await st.src.getFileHandle(name)).getFile()).arrayBuffer();
+    let buf=await(await(await st.src.getFileHandle(name)).getFile()).arrayBuffer();
+    if(/\.docx$/i.test(name)){say('Conversion du document Word en PDF…');buf=await docxToPdf(buf);if(tok!==st.tok)return}
     st.bytes=buf;
     const pdf=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
     if(tok!==st.tok)return;
@@ -272,7 +333,7 @@ async function sign(){
   const btn=$('#bSign');btn.disabled=true;
   try{
     if(!await perm(st.dst)||!await perm(st.src)){say('Accès aux dossiers refusé.','err');return}
-    const name=st.cur,out=name.replace(/\.pdf$/i,'')+$('#suffix').value.trim()+'.pdf';
+    const name=st.cur,out=$('#prefix').value.trim().replace(/[<>:"\/\\|?*]/g,'')+name.replace(/\.(pdf|docx)$/i,'')+'.pdf';
     if(out===name&&await st.src.isSameEntry(st.dst)){say('Source et Destination identiques : choisissez un autre dossier ou un suffixe.','err');return}
     let exists=true;try{await st.dst.getFileHandle(out)}catch{exists=false}
     if(exists&&!confirm(`« ${out} » existe déjà dans Destination. Le remplacer ?`))return;
@@ -328,6 +389,8 @@ if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(
 try{$('#ref').value=localStorage.getItem('ref')||'Bernard GASSMANN'}catch{}
 try{$('#to').value=localStorage.getItem('to')||''}catch{}
 try{$('#dpath').value=localStorage.getItem('dpath')||''}catch{}
+try{$('#prefix').value=localStorage.getItem('prefix')||''}catch{}
+$('#prefix').oninput=()=>{try{localStorage.setItem('prefix',$('#prefix').value)}catch{}};
 const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur);else say('Ouvrez d\'abord un PDF.','err')};
 $('#bRef2').onclick=replace;
 $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
