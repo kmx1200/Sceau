@@ -2,7 +2,7 @@
   "name": "ATDSE Signature de PDF",
   "short_name": "Signature PDF",
   "lang": "fr",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#e9ecef",
