@@ -45,6 +45,11 @@ input[type=text]{font:inherit;width:100%;padding:5px 7px;border:1px solid var(--
 #files button.cur{background:#dcebf6;border-color:var(--acc);font-weight:600}
 #files button.done{color:var(--ok)}
 .empty{color:var(--mut);font-size:13px}
+#tabs{display:flex}
+#tabs button{border-radius:0;padding:6px 10px;font-size:13px}
+#tabs button:first-child{border-radius:4px 0 0 4px}
+#tabs button:last-child{border-radius:0 4px 4px 0;margin-left:-1px}
+#tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #bar{display:flex;gap:14px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--bd);flex-wrap:wrap}
 #cur{font-weight:600;flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -62,7 +67,7 @@ canvas{display:block}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version du 04/12/2026 – g</div>
+    <div class="empty" id="ver" style="font-size:11px">Version du 04/12/2026 – h</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -102,7 +107,7 @@ canvas{display:block}
   <button id="bMail" disabled>Notifier par e-mail</button>
 
   <section style="min-height:0">
-    <div class="row" style="justify-content:space-between"><h2 style="margin:0">PDF à signer <span id="count"></span></h2><button id="bRef">Actualiser</button></div>
+    <div class="row" style="justify-content:space-between"><div id="tabs" role="tablist"><button id="tSrc" class="on" role="tab" title="Documents du dossier Source">À signer <span id="cSrc"></span></button><button id="tDst" role="tab" title="Documents du dossier Destination">Signés <span id="cDst"></span></button></div><button id="bRef">Actualiser</button></div>
     <ul id="files"><li class="empty">Choisissez le dossier Source.</li></ul>
   </section>
 </aside>
@@ -125,7 +130,7 @@ canvas{display:block}
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc='libs/pdf.worker.min.js';
 const $=s=>document.querySelector(s);
-const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0,signed:[]};
+const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0,signed:[],dfiles:[],view:'src',curDir:null};
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const szW=()=>40*Math.pow(10,$('#sz').value/1000);
 const say=(t,c='')=>{const s=$('#status');s.textContent=t;s.className=c};
@@ -138,31 +143,55 @@ const perm=async h=>(await h.queryPermission({mode:'readwrite'}))==='granted'||(
 
 function labels(){
   for(const [k,id] of [['src','#nSrc'],['dst','#nDst']]){const e=$(id);e.textContent=st[k]?st[k].name:'non choisi';e.classList.toggle('set',!!st[k])}
-  $('#bSign').disabled=!(st.cur&&st.sig&&st.dst&&st.pl);
+  $('#bSign').disabled=!(st.cur&&st.sig&&st.dst&&st.pl&&st.curDir!=='dst');
   $('#psum').textContent=st.src&&st.dst?`${st.src.name} → ${st.dst.name}`:'à configurer';
 }
 async function pickDir(k){
-  try{const h=await showDirectoryPicker({id:k,mode:'readwrite'});st[k]=h;await kv('set',k,h);labels();if(k==='src')await list()}
+  try{const h=await showDirectoryPicker({id:k,mode:'readwrite'});st[k]=h;await kv('set',k,h);labels();st[k+'sig']=undefined;await list()}
   catch(e){if(e.name!=='AbortError')say(e.message,'err')}
 }
 
-// --- Liste des PDF ---
-async function list(){
-  if(!st.src||!await perm(st.src))return;
-  st.files=[];
-  for await(const [n,h] of st.src.entries()) if(h.kind==='file'&&/\.(pdf|docx)$/i.test(n)&&!n.startsWith('~$')) st.files.push(n);
-  st.files.sort((a,b)=>a.localeCompare(b,'fr',{numeric:true}));
-  renderList();
+// --- Listes : Source (à signer) / Destination (signés), actualisées automatiquement ---
+async function readDir(k,prompt){
+  const h=st[k];if(!h)return null;
+  if(prompt?!await perm(h):(await h.queryPermission({mode:'readwrite'}))!=='granted')return null;
+  const es=[],re=k==='src'?/\.(pdf|docx)$/i:/\.pdf$/i,lm=new Map();
+  for await(const [n,e] of h.entries()) if(e.kind==='file'&&re.test(n)&&!n.startsWith('~$'))es.push([n,e]);
+  if(k==='dst')await Promise.all(es.map(async([n,e])=>{try{lm.set(n,(await e.getFile()).lastModified)}catch{lm.set(n,0)}}));
+  const byName=(a,b)=>a.localeCompare(b,'fr',{numeric:true});
+  const names=es.map(x=>x[0]).sort(k==='dst'?(a,b)=>lm.get(b)-lm.get(a)||byName(a,b):byName);
+  return {names,sig:names.map(n=>n+(lm.get(n)||'')).join('|')};
 }
-function renderList(){
-  const ul=$('#files');ul.innerHTML='';
-  $('#count').textContent=st.files.length?`(${st.files.length})`:'';
-  if(!st.files.length){ul.innerHTML='<li class="empty">Aucun PDF dans ce dossier.</li>';return}
-  for(const n of st.files){
-    const li=document.createElement('li'),b=document.createElement('button');
-    b.textContent=n;b.title=n;b.className=(n===st.cur?'cur ':'')+(st.done.has(n)?'done':'');
-    b.onclick=()=>openFile(n);li.append(b);ul.append(li);
+async function doList(prompt){
+  for(const k of ['src','dst']){
+    try{
+      const r=await readDir(k,prompt&&k===st.view);if(!r)continue;
+      if(st[k+'sig']!==r.sig){st[k+'sig']=r.sig;st[k==='src'?'files':'dfiles']=r.names;if(k===st.view)renderList()}
+    }catch{}
   }
+  $('#cSrc').textContent=st.files.length?`(${st.files.length})`:'';
+  $('#cDst').textContent=st.dfiles.length?`(${st.dfiles.length})`:'';
+}
+let chain=Promise.resolve(),pend=0;
+function list(prompt=true){pend++;return chain=chain.then(()=>doList(prompt)).catch(()=>{}).finally(()=>{pend--})}
+function renderList(){
+  const dst=st.view==='dst',fl=dst?st.dfiles:st.files,k=dst?'dst':'src',ul=$('#files');ul.innerHTML='';
+  if(!fl.length){
+    const msg=!st[k]?(dst?'Choisissez le dossier Destination.':'Choisissez le dossier Source.')
+      :st[k+'sig']===undefined?`Cliquez sur « Actualiser » pour rouvrir le dossier ${dst?'Destination':'Source'}.`
+      :dst?'Aucun PDF signé dans le dossier Destination.':'Aucun PDF dans ce dossier.';
+    ul.innerHTML='<li class="empty">'+msg+'</li>';return;
+  }
+  for(const n of fl){
+    const li=document.createElement('li'),b=document.createElement('button');
+    b.textContent=n;b.title=n;b.className=(n===st.cur&&st.curDir===st.view?'cur ':'')+(!dst&&st.done.has(n)?'done':'');
+    b.onclick=()=>openFile(n,st.view);li.append(b);ul.append(li);
+  }
+}
+function setView(v){
+  st.view=v;$('#tSrc').classList.toggle('on',v==='src');$('#tDst').classList.toggle('on',v==='dst');
+  $('#tSrc').setAttribute('aria-selected',v==='src');$('#tDst').setAttribute('aria-selected',v==='dst');
+  renderList();list(true);
 }
 
 // --- Conversion Word (.docx) -> PDF dans le navigateur ---
@@ -279,11 +308,11 @@ async function docxToPdf(buf){
 }
 
 // --- Visualisation + repérage du nom ---
-async function openFile(name){
-  const tok=++st.tok;st.cur=name;st.pl=null;renderList();
-  $('#cur').textContent=name;say('Ouverture…');
+async function openFile(name,dir='src'){
+  const tok=++st.tok;st.cur=name;st.curDir=dir;st.pl=null;renderList();
+  $('#cur').textContent=dir==='dst'?name+' (signé, lecture seule)':name;say('Ouverture…');
   try{
-    let buf=await(await(await st.src.getFileHandle(name)).getFile()).arrayBuffer();
+    let buf=await(await(await st[dir].getFileHandle(name)).getFile()).arrayBuffer();
     if(/\.docx$/i.test(name)){say('Conversion du document Word en PDF…');buf=await docxToPdf(buf);if(tok!==st.tok)return}
     st.bytes=buf;
     const pdf=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
@@ -298,7 +327,7 @@ async function openFile(name){
       const c=document.createElement('canvas');c.width=vp.width*r;c.height=vp.height*r;c.style.width=vp.width+'px';c.style.height=vp.height+'px';
       d.append(c);v.append(d);st.pages.push({el:d,sc,wPt,hPt});
       await p.render({canvasContext:c.getContext('2d'),viewport:vp,transform:r!==1?[r,0,0,r,0,0]:null}).promise;
-      const tc=await p.getTextContent();
+      const tc=dir==='dst'?{items:[]}:await p.getTextContent();
       for(const it of tc.items){
         const s=norm(it.str),o={page:i-1,x:it.transform[4],y:it.transform[5],w:it.width,h:it.height||11};
         if(ref&&s.includes(ref)){found=o;found.full=true}
@@ -306,6 +335,7 @@ async function openFile(name){
       }
     }
     if(tok!==st.tok)return;
+    if(dir==='dst'){say('Document signé (lecture seule).');labels();return}
     const w=szW();
     if(found){
       const h=w*(st.sig?st.sig.h/st.sig.w:.4);
@@ -339,7 +369,7 @@ $('#viewer').addEventListener('pointerdown',e=>{
   t.onpointerup=()=>{t.onpointermove=t.onpointerup=null};
 });
 $('#viewer').addEventListener('click',e=>{
-  const d=e.target.closest('.page');if(!d||e.target.classList.contains('sig')||!st.sig)return;
+  const d=e.target.closest('.page');if(!d||e.target.classList.contains('sig')||!st.sig||st.curDir==='dst')return;
   const i=st.pages.findIndex(p=>p.el===d),pg=st.pages[i],r=d.getBoundingClientRect();
   const w=szW(),h=w*st.sig.h/st.sig.w;
   st.pl={page:i,w,x:(e.clientX-r.left)/pg.sc-w/2,y:pg.hPt-(e.clientY-r.top)/pg.sc-h/2};
@@ -387,7 +417,7 @@ $('#sigfile').onchange=async e=>{
 
 // --- Signer + déplacer ---
 async function sign(){
-  if(!st.cur||!st.pl||!st.sig||!st.dst)return;
+  if(!st.cur||!st.pl||!st.sig||!st.dst||st.curDir==='dst')return;
   const btn=$('#bSign');btn.disabled=true;
   try{
     if(!await perm(st.dst)||!await perm(st.src)){say('Accès aux dossiers refusé.','err');return}
@@ -403,7 +433,7 @@ async function sign(){
     const w=await(await st.dst.getFileHandle(out,{create:true})).createWritable();
     await w.write(bytes);await w.close();st.signed.push(out);mailBtn();
     const idx=st.files.indexOf(name);
-    if($('#del').checked){await st.src.removeEntry(name);await list()}else{st.done.add(name);renderList()}
+    if($('#del').checked){await st.src.removeEntry(name);await list()}else{st.done.add(name);renderList();await list()}
     say(`« ${out} » signé et enregistré dans ${st.dst.name}.`,'ok');
     const next=$('#del').checked?st.files[idx]:st.files[idx+1];
     if(next)await openFile(next);
@@ -416,7 +446,11 @@ async function sign(){
 // --- Initialisation ---
 $('#bSrc').onclick=()=>pickDir('src');
 $('#bDst').onclick=()=>pickDir('dst');
-$('#bRef').onclick=list;
+$('#bRef').onclick=()=>list(true);
+$('#tSrc').onclick=()=>setView('src');
+$('#tDst').onclick=()=>setView('dst');
+setInterval(()=>{if(document.visibilityState==='visible'&&!pend&&(st.src||st.dst))list(false)},4000);
+addEventListener('focus',()=>{if(!pend&&(st.src||st.dst))list(false)});
 function toLink(p){
   p=(p||'').trim().replace(/^["']|["']$/g,'').trim();
   if(!p)return '';
@@ -453,7 +487,7 @@ try{$('#to').value=localStorage.getItem('to')||''}catch{}
 try{$('#dpath').value=localStorage.getItem('dpath')||''}catch{}
 try{$('#prefix').value=localStorage.getItem('prefix')||''}catch{}
 $('#prefix').oninput=()=>{try{localStorage.setItem('prefix',$('#prefix').value)}catch{}};
-const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur);else say('Ouvrez d\'abord un PDF.','err')};
+const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur,st.curDir||'src');else say('Ouvrez d\'abord un PDF.','err')};
 $('#bRef2').onclick=replace;
 $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
 (async()=>{
@@ -468,7 +502,7 @@ $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
     $('#params').open=!(st.src&&st.dst&&s&&s.buf);
     labels();
     if(st.src){
-      if(await st.src.queryPermission({mode:'readwrite'})==='granted')await list();
+      if(await st.src.queryPermission({mode:'readwrite'})==='granted')await list(false);
       else $('#files').innerHTML='<li class="empty">Cliquez sur « Actualiser » pour rouvrir le dossier Source.</li>';
     }
   }catch(e){}
