@@ -62,7 +62,7 @@ canvas{display:block}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version du 04/12/2026 – f</div>
+    <div class="empty" id="ver" style="font-size:11px">Version du 04/12/2026 – g</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -188,6 +188,18 @@ async function docxToPdf(buf){
     await docx.renderAsync(buf,host,null,{inWrapper:false,breakPages:true,useBase64URL:true});
     const secs=[...host.querySelectorAll('section.docx')];
     if(!secs.length)throw new Error('document Word vide ou illisible');
+    // police et taille du style « Normal » : la bibliothèque ne les applique pas aux paragraphes sans style explicite (texte en Times 12 pt au lieu de Tahoma 10 pt, zones de texte débordantes)
+    try{
+      const sx=await(await JSZip.loadAsync(buf)).file('word/styles.xml').async('string');
+      const dd=(sx.match(/<w:docDefaults>[\s\S]*?<\/w:docDefaults>/)||[''])[0];
+      let nm='';for(const m of sx.matchAll(/<w:style\b([^>]*)>[\s\S]*?<\/w:style>/g))if(/w:type="paragraph"/.test(m[1])&&/w:default="1"/.test(m[1])){nm=m[0];break}
+      const ft=x=>(x.match(/<w:rFonts[^>]*w:ascii="([^"]+)"/)||x.match(/<w:rFonts[^>]*w:hAnsi="([^"]+)"/)||[])[1];
+      const sz=x=>(x.match(/<w:sz w:val="(\d+)"/)||[])[1];
+      const font=ft(nm)||ft(dd),size=(+(sz(nm)||sz(dd))||20)/2;   // sans w:sz, Word applique 10 pt
+      const stl=document.createElement('style');
+      stl.textContent='.docx p:not([class]) span:not([class]){'+(font?"font-family:'"+font.replace(/'/g,'')+"';":'')+'font-size:'+size+'pt}';
+      host.prepend(stl);
+    }catch{}
     // tableaux déclarés « sans bordure » dans le Word : la bibliothèque ne respecte pas ce réglage
     try{
       const xml=await(await JSZip.loadAsync(buf)).file('word/document.xml').async('string');
