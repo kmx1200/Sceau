@@ -62,6 +62,7 @@ canvas{display:block}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
+    <div class="empty" id="ver" style="font-size:11px">Version du 04/12/2026 – d</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -424,7 +425,11 @@ let ip=null;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();ip=e;$('#bInstall').hidden=false});
 $('#bInstall').onclick=async()=>{if(!ip)return;ip.prompt();await ip.userChoice;ip=null;$('#bInstall').hidden=true};
 addEventListener('appinstalled',()=>{$('#bInstall').hidden=true});
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator){
+  const had=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had)location.reload()});
+}
 try{$('#ref').value=localStorage.getItem('ref')||'Bernard GASSMANN'}catch{}
 try{$('#to').value=localStorage.getItem('to')||''}catch{}
 try{$('#dpath').value=localStorage.getItem('dpath')||''}catch{}
