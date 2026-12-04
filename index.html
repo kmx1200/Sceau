@@ -21,6 +21,9 @@ button:disabled{opacity:.45;cursor:default}
 button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 button.main{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 button.main:hover:not(:disabled){background:var(--acc2)}
+#bSign{background:var(--ok);border-color:var(--ok);font-size:18px;font-weight:700;padding:14px 28px;border-radius:8px;box-shadow:0 3px 10px rgba(27,122,75,.4);letter-spacing:.2px;white-space:nowrap}
+#bSign:hover:not(:disabled){background:#14633c;border-color:#14633c}
+#bSign:disabled{box-shadow:none}
 details#params>summary{cursor:pointer;font-weight:600;padding:8px 10px;border:1px solid var(--bd);border-radius:4px;background:#f6f8fa;list-style:none;display:flex;gap:8px;align-items:center}
 details#params>summary::-webkit-details-marker{display:none}
 details#params>summary::after{content:'▾';color:var(--mut)}
@@ -67,7 +70,7 @@ canvas{display:block}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version V4.2</div>
+    <div class="empty" id="ver" style="font-size:11px">Version V4.3</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
