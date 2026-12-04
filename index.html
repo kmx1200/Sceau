@@ -179,6 +179,7 @@ function textLines(sec){
   return out;
 }
 async function docxToPdf(buf){
+  st.convWarn=false;
   const host=document.createElement('div');
   host.style.cssText='position:absolute;left:-20000px;top:0;background:#fff';
   document.body.append(host);
@@ -200,10 +201,47 @@ async function docxToPdf(buf){
         t.querySelectorAll('td,th').forEach(c=>{if(c.closest('table')===t&&(!tcb||/border-width:\s*0\.25pt/.test(c.style.cssText)))c.style.border='none'});
       });
     }catch{}
+    // objets ancrés à la page (zones de texte, logo) : la bibliothèque les place par rapport au paragraphe
+    try{
+      const xml=await(await JSZip.loadAsync(buf)).file('word/document.xml').async('string');
+      const mar=k=>{const m=xml.match(new RegExp('<w:pgMar[^>]*w:'+k+'="(-?\\d+)"'));return m?+m[1]/20:0};
+      const ML=mar('left'),MT=mar('top');
+      const svgs=[...host.querySelectorAll('svg')].filter(s=>s.style.position==='absolute');
+      const imgs=[...host.querySelectorAll('div')].filter(d=>d.style.display==='inline-block'&&d.style.position==='relative'&&d.querySelector(':scope>img'));
+      const used=new Set();
+      for(const m of xml.matchAll(/<wp:anchor\b([^>]*)>([\s\S]*?)<\/wp:anchor>/g)){
+        const a=m[2],g=r=>(a.match(r)||[])[1];
+        const w=g(/<wp:extent cx="(\d+)"/)/12700,hh=g(/<wp:extent cx="\d+" cy="(\d+)"/)/12700;
+        const hr=g(/<wp:positionH relativeFrom="(\w+)"/),vr=g(/<wp:positionV relativeFrom="(\w+)"/);
+        const ho=g(/<wp:positionH[^>]*>\s*<wp:posOffset>(-?\d+)</),vo=g(/<wp:positionV[^>]*>\s*<wp:posOffset>(-?\d+)</);
+        if(ho==null||vo==null)continue;
+        const bx=hr==='page'?0:/^(margin|column|leftMargin)$/.test(hr)?ML:null;
+        const by=vr==='page'?0:/^(margin|topMargin)$/.test(vr)?MT:null;
+        if(bx==null||by==null)continue;
+        const tb=/<wps:txbx|<w:txbxContent/.test(a);
+        const el=(tb?svgs:imgs).find(e=>!used.has(e)&&Math.abs(parseFloat(e.style.width)-w)<.6&&Math.abs(parseFloat(e.style.height)-hh)<.6);
+        if(!el)continue;used.add(el);
+        if(tb){el.style.left=bx+'pt';el.style.top=by+'pt'}
+        else if(/behindDoc="1"/.test(m[1])||/<wp:wrapNone/.test(a)){
+          Object.assign(el.style,{position:'absolute',left:(bx+ho/12700)+'pt',top:(by+vo/12700)+'pt',margin:'0',zIndex:/behindDoc="1"/.test(m[1])?'-1':'1'});
+        }
+      }
+      // zones de texte : html2canvas ne sait pas dessiner le contenu des <svg><foreignObject>, on le remplace par des <div>
+      for(const s of [...host.querySelectorAll('svg')]){
+        const fo=s.querySelector('foreignObject');if(!fo)continue;
+        const d=document.createElement('div');
+        d.setAttribute('style',s.getAttribute('style')||'');
+        d.style.overflow='visible';
+        for(const c of [...fo.childNodes])d.append(c);
+        s.replaceWith(d);
+      }
+      host.querySelectorAll('section.docx').forEach(s=>{s.style.zIndex='0'});
+    }catch{}
     const pdf=await PDFLib.PDFDocument.create(),font=await pdf.embedFont(PDFLib.StandardFonts.Helvetica);
     for(const sec of secs){
       sec.style.boxShadow='none';sec.style.margin='0';
       const R=sec.getBoundingClientRect(),wPt=R.width*.75,hPt=R.height*.75;
+      if(/pt$/.test(sec.style.minHeight)&&hPt>parseFloat(sec.style.minHeight)+3)st.convWarn=true;
       const cv=await html2canvas(sec,{scale:2,backgroundColor:'#ffffff',useCORS:true,logging:false});
       const jpg=await new Promise(r=>cv.toBlob(r,'image/jpeg',.92));
       const img=await pdf.embedJpg(await jpg.arrayBuffer());
@@ -260,6 +298,7 @@ async function openFile(name){
       say('Nom non repéré : cliquez sur la page pour placer la signature.','err');
     }
     drawOv();labels();
+    if(st.convWarn){st.convWarn=false;say('⚠ La mise en page de ce Word semble incorrecte (éléments déplacés ou manquants). Exportez-le en PDF depuis Word, puis signez ce PDF.','err')}
   }catch(e){say('Impossible d\'ouvrir ce PDF : '+e.message,'err')}
 }
 
