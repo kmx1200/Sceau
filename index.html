@@ -67,7 +67,7 @@ canvas{display:block}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version V4.1</div>
+    <div class="empty" id="ver" style="font-size:11px">Version V4.2</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -188,7 +188,15 @@ function renderList(){
     b.onclick=()=>openFile(n,st.view);li.append(b);ul.append(li);
   }
 }
+const HINT='Sélectionnez un PDF dans la liste. La signature se place automatiquement au-dessus du nom de référence ; faites-la glisser, ou cliquez sur la page pour la déplacer.';
+function clearViewer(msg){
+  st.tok++;st.cur=null;st.curDir=null;st.pl=null;st.pages=[];st.bytes=null;
+  $('#cur').textContent='Aucun document ouvert';
+  $('#viewer').innerHTML='<div id="hint">'+msg+'</div>';
+  say('');labels();
+}
 function setView(v){
+  if(v==='src'&&st.curDir==='dst')clearViewer(st.files.length?HINT:'Aucun PDF à signer.');
   st.view=v;$('#tSrc').classList.toggle('on',v==='src');$('#tDst').classList.toggle('on',v==='dst');
   $('#tSrc').setAttribute('aria-selected',v==='src');$('#tDst').setAttribute('aria-selected',v==='dst');
   renderList();list(true);
