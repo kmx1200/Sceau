@@ -80,7 +80,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version V5.0</div>
+    <div class="empty" id="ver" style="font-size:11px">Version V5.1</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -111,7 +111,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 
   <section>
     <h2>Classement automatique</h2>
-    <label class="chk"><input type="checkbox" id="cls" checked>Copier aussi le PDF signé dans le dossier source du Word (d'après le fichier JSON)</label>
+    <label class="chk"><input type="checkbox" id="cls" checked>Ranger le PDF signé dans le dossier source du Word (d'après le fichier JSON) lors de « Notifier les gestionnaires »</label>
     <div style="font-size:12px;color:var(--mut);margin-top:8px">Dossiers racines autorisés : un dossier qui contient les dossiers sources des Word (ex. « secretariat »)</div>
     <div class="roots" id="roots"></div>
     <button id="bRoot" style="margin-top:6px">Ajouter un dossier racine…</button>
@@ -145,7 +145,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 
 <dialog id="dMail">
   <h2 style="font-size:15px">Notifier les gestionnaires</h2>
-  <div class="empty">Un e-mail par gestionnaire, avec la liste de ses documents signés. Un gestionnaire sans document signé n'apparaît pas.</div>
+  <div class="empty">Les PDF signés sont d'abord rangés dans le dossier du Word indiqué par chaque fichier JSON, puis un e-mail par gestionnaire liste ses documents signés. Un gestionnaire sans document signé n'apparaît pas.</div>
   <div id="mailList"></div>
   <div id="mErr" style="color:var(--err);font-size:13px;margin-top:8px"></div>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="mClose">Fermer</button></div>
@@ -490,8 +490,8 @@ async function clsPreview(meta){
   if(!st.roots.length)return ' ⚠ Classement : aucun dossier racine configuré (Paramètres).';
   try{
     const r=await findDir(meta.dossier_source,false);
-    if(r.h)return ` Classement prévu dans « ${r.h.name} » (dossier du Word).`;
-    return r.denied?' Classement : autorisation du dossier racine à confirmer à la signature.':' ⚠ Classement : dossier du Word introuvable depuis les racines configurées.';
+    if(r.h)return ` Rangement prévu dans « ${r.h.name} » (dossier du Word) lors de la notification.`;
+    return r.denied?' Classement : autorisation du dossier racine à confirmer lors de la notification.':' ⚠ Classement : dossier du Word introuvable depuis les racines configurées.';
   }catch{return ''}
 }
 async function pickRoot(){
@@ -512,9 +512,34 @@ function renderRoots(){
     row.append(sp,b);d.append(row);
   });
 }
+// Range les PDF signés (lus dans Destination) dans le dossier source du Word indiqué par leur JSON.
+// Appelée par « Notifier les gestionnaires » ; ne refait pas ce qui est déjà rangé.
+async function ranger(items){
+  if(!$('#cls').checked)return;
+  const cache=new Map();
+  for(const it of items){
+    if(it.classe)continue;
+    it.raison='';
+    try{
+      if(!it.dossier){it.raison='pas de fichier JSON associé';continue}
+      if(!st.roots.length){it.raison='aucun dossier racine configuré';continue}
+      if(!st.dst||!await perm(st.dst)){it.raison='accès au dossier Destination refusé';continue}
+      let r=cache.get(it.dossier);
+      if(!r){r=await findDir(it.dossier,true);cache.set(it.dossier,r)}
+      if(!r.h){it.raison=r.denied?'accès au dossier racine refusé':'dossier du Word introuvable depuis les racines configurées';continue}
+      if(await r.h.isSameEntry(st.dst)){it.classe=true;continue}
+      let f;try{f=await(await st.dst.getFileHandle(it.out)).getFile()}catch{it.raison='PDF signé introuvable dans Destination';continue}
+      let ex=true;try{await r.h.getFileHandle(it.out)}catch{ex=false}
+      if(ex&&!confirm(`« ${it.out} » existe déjà dans le dossier source du Word (${r.h.name}). Le remplacer ?`)){it.raison='remplacement refusé';continue}
+      const w=await(await r.h.getFileHandle(it.out,{create:true})).createWritable();
+      await w.write(f);await w.close();it.classe=true;
+    }catch(e){it.raison='écriture impossible ('+e.message+')'}
+  }
+  persist();
+}
 // <<< CLASSEMENT
 
-// --- Signer + déplacer + classer ---
+// --- Signer + déplacer (le rangement dans le dossier du Word se fait à la notification) ---
 async function sign(){
   if(!st.cur||!st.pl||!st.sig||!st.dst||st.curDir==='dst')return;
   const btn=$('#bSign');btn.disabled=true;
@@ -524,23 +549,8 @@ async function sign(){
     if(out===name&&await st.src.isSameEntry(st.dst)){say('Source et Destination identiques : choisissez un autre dossier ou un suffixe.','err');return}
     let exists=true;try{await st.dst.getFileHandle(out)}catch{exists=false}
     if(exists&&!confirm(`« ${out} » existe déjà dans Destination. Le remplacer ?`))return;
-    // dossier source du Word (d'après le JSON de la macro)
-    const meta=await readMeta(name),wantCls=$('#cls').checked;
-    let cdir=null,cwhy='',cdone=false;
-    if(wantCls){
-      if(!meta||!meta.dossier_source)cwhy='pas de fichier JSON associé';
-      else if(!st.roots.length)cwhy='aucun dossier racine configuré';
-      else{
-        const r=await findDir(meta.dossier_source,true);
-        if(!r.h)cwhy=r.denied?'accès au dossier racine refusé':'dossier du Word introuvable depuis les racines configurées';
-        else if(await r.h.isSameEntry(st.dst))cdone=true;
-        else cdir=r.h;
-      }
-    }
-    if(cdir){
-      let ce=true;try{await cdir.getFileHandle(out)}catch{ce=false}
-      if(ce&&!confirm(`« ${out} » existe déjà dans le dossier source du Word (${cdir.name}). Le remplacer ?`))return;
-    }
+    // le JSON (expéditeur, dossier source du Word) est mémorisé : le rangement a lieu à la notification
+    const meta=await readMeta(name);
     const doc=await PDFLib.PDFDocument.load(st.bytes,{ignoreEncryption:true});
     const img=await doc.embedPng(st.sig.buf.slice(0));
     const pl=st.pl,h=pl.w*st.sig.h/st.sig.w;
@@ -548,11 +558,7 @@ async function sign(){
     const bytes=await doc.save();
     const w=await(await st.dst.getFileHandle(out,{create:true})).createWritable();
     await w.write(bytes);await w.close();
-    if(cdir){
-      try{const w2=await(await cdir.getFileHandle(out,{create:true})).createWritable();await w2.write(bytes);await w2.close();cdone=true}
-      catch(e){cwhy='écriture impossible ('+e.message+')'}
-    }
-    st.signed.push({out,mail:(meta&&meta.expediteur_email)||'',nom:(meta&&meta.expediteur_nom)||'',dossier:(meta&&meta.dossier_source)||'',classe:cdone});
+    st.signed.push({out,mail:(meta&&meta.expediteur_email)||'',nom:(meta&&meta.expediteur_nom)||'',dossier:(meta&&meta.dossier_source)||'',classe:false,raison:''});
     persist();mailBtn();
     const idx=st.files.indexOf(name);
     if($('#del').checked){
@@ -561,8 +567,8 @@ async function sign(){
       if(meta&&!st.files.some(f=>f!==name&&f.replace(/\.(pdf|docx)$/i,'').toLowerCase()===base.toLowerCase())){try{await st.src.removeEntry(base+'.json')}catch{}}
       await list();
     }else{st.done.add(name);renderList();await list()}
-    const msg=`« ${out} » signé et enregistré dans ${st.dst.name}`+(cdone?' et classé dans le dossier du Word.':(cwhy?`. ⚠ Non classé : ${cwhy}.`:'.'));
-    const mc=cwhy?'err':'ok';
+    const msg=`« ${out} » signé et enregistré dans ${st.dst.name}.`+($('#cls').checked&&meta&&meta.dossier_source?' Il sera rangé dans le dossier du Word lors de la notification.':'');
+    const mc='ok';
     say(msg,mc);
     const next=$('#del').checked?st.files[idx]:st.files[idx+1];
     if(next)await openFile(next);
@@ -617,18 +623,20 @@ function renderMail(){
     h.firstChild.textContent=who;
     h.lastChild.textContent=(g.nom&&g.mail?'<'+g.mail+'> · ':'')+g.items.length+' document'+(g.items.length>1?'s':'');
     const ul=document.createElement('ul');
-    for(const x of g.items){const li=document.createElement('li');li.textContent=x.out+(x.classe?'':' (non classé)');ul.append(li)}
+    for(const x of g.items){const li=document.createElement('li');li.textContent=x.out+(x.classe?' → rangé dans le dossier du Word':(x.raison?' (non rangé : '+x.raison+')':' (non rangé)'));ul.append(li)}
     t.append(h,ul);
     const b=document.createElement('button');b.className='main';b.textContent='Notifier';
     b.onclick=()=>sendGroup(g);
     row.append(t,b);L.append(row);
   }
 }
-function sendGroup(g){
+async function sendGroup(g){
   const to=g.mail||$('#to').value.split(/[;,]/).map(s=>s.trim()).filter(Boolean).join(';');
   try{localStorage.setItem('to',$('#to').value.trim());localStorage.setItem('dpath',$('#dpath').value.trim())}catch{}
   if(!to){$('#mErr').textContent='Aucune adresse pour ce groupe : renseignez les destinataires par défaut dans les Paramètres.';return}
   $('#mErr').textContent='';
+  await ranger(g.items);   // rangement (ou nouvel essai) avant d'ouvrir le message
+  const ko=$('#cls').checked?g.items.filter(x=>!x.classe):[];
   const n=g.items.length,d=st.dst?st.dst.name:'Destination';
   const dirs=[...new Set(g.items.map(x=>x.classe?x.dossier:null))];
   const all=g.items.every(x=>x.classe)&&dirs.length===1&&dirs[0];
@@ -639,8 +647,19 @@ function sendGroup(g){
   let k=n;while(k>1&&encodeURIComponent(mk(k)).length>1500)k--;
   location.href=`mailto:${to}?subject=${encodeURIComponent(n>1?'Documents signés':'Document signé')}&body=${encodeURIComponent(mk(k))}`;
   st.signed=st.signed.filter(x=>!g.items.includes(x));persist();mailBtn();renderMail();
+  if(ko.length)$('#mErr').textContent=ko.length+' document(s) non rangé(s) : '+[...new Set(ko.map(x=>x.raison||'raison inconnue'))].join(' ; ');
 }
-$('#bMail').onclick=()=>{if(!st.signed.length)return;$('#mErr').textContent='';renderMail();$('#dMail').showModal()};
+$('#bMail').onclick=async()=>{
+  if(!st.signed.length)return;
+  const b=$('#bMail');b.disabled=true;$('#mErr').textContent='';
+  try{
+    if($('#cls').checked){say('Rangement des PDF signés dans les dossiers des Word…');await ranger(st.signed)}
+    const ok=st.signed.filter(x=>x.classe).length,ko=st.signed.filter(x=>!x.classe);
+    if($('#cls').checked)say(`${ok} PDF rangé(s) dans le dossier du Word`+(ko.length?`, ${ko.length} non rangé(s) (détail dans la fenêtre).`:'.'),ko.length?'err':'ok');
+    renderMail();$('#dMail').showModal();
+  }catch(e){say('Échec du rangement : '+e.message,'err')}
+  finally{mailBtn()}
+};
 $('#mClose').onclick=()=>$('#dMail').close();
 $('#bRoot').onclick=pickRoot;
 // <<< NOTIF

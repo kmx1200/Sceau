@@ -1,4 +1,4 @@
-const C='atdse-sign-v5',A=['./','index.html','manifest.webmanifest','libs/pdf.min.js','libs/pdf.worker.min.js','libs/pdf-lib.min.js','libs/jszip.min.js','libs/docx-preview.min.js','libs/html2canvas.min.js','icons/icon-192.png','icons/icon-512.png'];
+const C='atdse-sign-v6',A=['./','index.html','manifest.webmanifest','libs/pdf.min.js','libs/pdf.worker.min.js','libs/pdf-lib.min.js','libs/jszip.min.js','libs/docx-preview.min.js','libs/html2canvas.min.js','icons/icon-192.png','icons/icon-512.png'];
 // Une réponse issue d'une redirection (ex. Cloudflare Pages : /index.html -> /) ne peut pas être renvoyée telle quelle à une navigation : on en refait une réponse « propre ».
 const clean=async res=>{if(!res.redirected)return res;const b=await res.blob();return new Response(b,{status:res.status,statusText:res.statusText,headers:res.headers})};
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>Promise.all(A.map(u=>c.add(u).catch(()=>{})))).then(()=>self.skipWaiting()))});
