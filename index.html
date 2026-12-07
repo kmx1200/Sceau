@@ -112,6 +112,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
   <section>
     <h2>Classement automatique</h2>
     <label class="chk"><input type="checkbox" id="cls" checked>Ranger le PDF signé dans le dossier source du Word (d'après le fichier JSON) lors de « Notifier les gestionnaires »</label>
+    <label class="chk" style="margin-top:6px"><input type="checkbox" id="clean" checked>Retirer ensuite le PDF signé du dossier Destination (une fois rangé et vérifié)</label>
     <div style="font-size:12px;color:var(--mut);margin-top:8px">Dossiers racines autorisés : un dossier qui contient les dossiers sources des Word (ex. « secretariat »)</div>
     <div class="roots" id="roots"></div>
     <button id="bRoot" style="margin-top:6px">Ajouter un dossier racine…</button>
@@ -533,6 +534,13 @@ async function ranger(items){
       if(ex&&!confirm(`« ${it.out} » existe déjà dans le dossier source du Word (${r.h.name}). Le remplacer ?`)){it.raison='remplacement refusé';continue}
       const w=await(await r.h.getFileHandle(it.out,{create:true})).createWritable();
       await w.write(f);await w.close();it.classe=true;
+      if($('#clean').checked){   // nettoyage de Destination, seulement si la copie est complète
+        try{
+          const cp=await(await r.h.getFileHandle(it.out)).getFile();
+          if(cp.size!==f.size)throw new Error('copie incomplète');
+          await st.dst.removeEntry(it.out);it.nettoye=true;
+        }catch(e){it.raison='rangé, mais non retiré de Destination ('+e.message+')'}
+      }
     }catch(e){it.raison='écriture impossible ('+e.message+')'}
   }
   persist();
@@ -623,7 +631,7 @@ function renderMail(){
     h.firstChild.textContent=who;
     h.lastChild.textContent=(g.nom&&g.mail?'<'+g.mail+'> · ':'')+g.items.length+' document'+(g.items.length>1?'s':'');
     const ul=document.createElement('ul');
-    for(const x of g.items){const li=document.createElement('li');li.textContent=x.out+(x.classe?' → rangé dans le dossier du Word':(x.raison?' (non rangé : '+x.raison+')':' (non rangé)'));ul.append(li)}
+    for(const x of g.items){const li=document.createElement('li');li.textContent=x.out+(x.classe?' → rangé dans le dossier du Word'+(x.nettoye?' et retiré de Destination':(x.raison?' ('+x.raison+')':'')):(x.raison?' (non rangé : '+x.raison+')':' (non rangé)'));ul.append(li)}
     t.append(h,ul);
     const b=document.createElement('button');b.className='main';b.textContent='Notifier';
     b.onclick=()=>sendGroup(g);
@@ -636,6 +644,7 @@ async function sendGroup(g){
   if(!to){$('#mErr').textContent='Aucune adresse pour ce groupe : renseignez les destinataires par défaut dans les Paramètres.';return}
   $('#mErr').textContent='';
   await ranger(g.items);   // rangement (ou nouvel essai) avant d'ouvrir le message
+  list(true);
   const ko=$('#cls').checked?g.items.filter(x=>!x.classe):[];
   const n=g.items.length,d=st.dst?st.dst.name:'Destination';
   const dl=toLink($('#dpath').value);
@@ -661,7 +670,9 @@ $('#bMail').onclick=async()=>{
   try{
     if($('#cls').checked){say('Rangement des PDF signés dans les dossiers des Word…');await ranger(st.signed)}
     const ok=st.signed.filter(x=>x.classe).length,ko=st.signed.filter(x=>!x.classe);
-    if($('#cls').checked)say(`${ok} PDF rangé(s) dans le dossier du Word`+(ko.length?`, ${ko.length} non rangé(s) (détail dans la fenêtre).`:'.'),ko.length?'err':'ok');
+    const nt=st.signed.filter(x=>x.nettoye).length;
+    if($('#cls').checked)say(`${ok} PDF rangé(s) dans le dossier du Word`+(nt?`, ${nt} retiré(s) de Destination`:'')+(ko.length?`, ${ko.length} non rangé(s) (détail dans la fenêtre).`:'.'),ko.length?'err':'ok');
+    list(true);
     renderMail();$('#dMail').showModal();
   }catch(e){say('Échec du rangement : '+e.message,'err')}
   finally{mailBtn()}
@@ -686,6 +697,8 @@ try{$('#prefix').value=localStorage.getItem('prefix')||''}catch{}
 $('#prefix').oninput=()=>{try{localStorage.setItem('prefix',$('#prefix').value)}catch{}};
 try{$('#cls').checked=localStorage.getItem('cls')!=='0'}catch{}
 $('#cls').onchange=()=>{try{localStorage.setItem('cls',$('#cls').checked?'1':'0')}catch{}};
+try{$('#clean').checked=localStorage.getItem('clean')!=='0'}catch{}
+$('#clean').onchange=()=>{try{localStorage.setItem('clean',$('#clean').checked?'1':'0')}catch{}};
 renderRoots();
 const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur,st.curDir||'src');else say('Ouvrez d\'abord un PDF.','err')};
 $('#bRef2').onclick=replace;
