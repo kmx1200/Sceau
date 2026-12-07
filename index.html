@@ -65,12 +65,22 @@ canvas{display:block}
 #status{grid-column:1/-1;padding:6px 16px;background:var(--panel);border-top:1px solid var(--bd);font-size:13px;min-height:32px}
 #status.ok{color:var(--ok)}#status.err{color:var(--err)}
 @media(max-width:760px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr auto}aside{max-height:42vh;border-right:0;border-bottom:1px solid var(--bd)}}
+.who{color:var(--mut);font-weight:400;font-size:12px}
+#files button.cur .who{color:var(--ink)}
+dialog{border:1px solid var(--bd);border-radius:8px;padding:16px;width:min(560px,92vw);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+.mg{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--bd)}
+.mg .t{flex:1;min-width:0}.mg ul{margin:4px 0 0;padding-left:18px;font-size:12px;color:var(--mut)}
+.roots{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.roots .rt{display:flex;gap:6px;align-items:center;font-size:12px}
+.roots .rt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.roots .rt button{padding:1px 8px}
 </style>
 </head>
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version V4.3</div>
+    <div class="empty" id="ver" style="font-size:11px">Version V5.0</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -100,14 +110,22 @@ canvas{display:block}
   </section>
 
   <section>
+    <h2>Classement automatique</h2>
+    <label class="chk"><input type="checkbox" id="cls" checked>Copier aussi le PDF signé dans le dossier source du Word (d'après le fichier JSON)</label>
+    <div style="font-size:12px;color:var(--mut);margin-top:8px">Dossiers racines autorisés : un dossier qui contient les dossiers sources des Word (ex. « secretariat »)</div>
+    <div class="roots" id="roots"></div>
+    <button id="bRoot" style="margin-top:6px">Ajouter un dossier racine…</button>
+  </section>
+
+  <section>
     <h2>Notification</h2>
-    <div style="font-size:13px">Destinataires (séparés par « ; »)</div>
+    <div style="font-size:13px">Destinataires par défaut (document sans fichier JSON) : « ; » entre adresses</div>
     <input type="text" id="to" placeholder="nom@exemple.fr; autre@exemple.fr">
     <div style="font-size:13px;margin-top:8px">Chemin du dossier Destination (pour le lien)</div>
     <input type="text" id="dpath" placeholder="\\serveur\partage\Signés ou C:\Dossier">
   </section>
   </div></details>
-  <button id="bMail" disabled>Notifier par e-mail</button>
+  <button id="bMail" disabled>Notifier les gestionnaires</button>
 
   <section style="min-height:0">
     <div class="row" style="justify-content:space-between"><div id="tabs" role="tablist"><button id="tSrc" class="on" role="tab" title="Documents du dossier Source">À signer <span id="cSrc"></span></button><button id="tDst" role="tab" title="Documents du dossier Destination">Signés <span id="cDst"></span></button></div><button id="bRef">Actualiser</button></div>
@@ -125,6 +143,14 @@ canvas{display:block}
 </main>
 <div id="status"></div>
 
+<dialog id="dMail">
+  <h2 style="font-size:15px">Notifier les gestionnaires</h2>
+  <div class="empty">Un e-mail par gestionnaire, avec la liste de ses documents signés. Un gestionnaire sans document signé n'apparaît pas.</div>
+  <div id="mailList"></div>
+  <div id="mErr" style="color:var(--err);font-size:13px;margin-top:8px"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="mClose">Fermer</button></div>
+</dialog>
+
 <script src="libs/pdf.min.js"></script>
 <script src="libs/pdf-lib.min.js"></script>
 <script src="libs/jszip.min.js"></script>
@@ -133,7 +159,7 @@ canvas{display:block}
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc='libs/pdf.worker.min.js';
 const $=s=>document.querySelector(s);
-const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0,signed:[],dfiles:[],view:'src',curDir:null};
+const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0,signed:[],dfiles:[],view:'src',curDir:null,meta:null,metaC:new Map(),roots:[]};
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const szW=()=>40*Math.pow(10,$('#sz').value/1000);
 const say=(t,c='')=>{const s=$('#status');s.textContent=t;s.className=c};
@@ -159,11 +185,13 @@ async function readDir(k,prompt){
   const h=st[k];if(!h)return null;
   if(prompt?!await perm(h):(await h.queryPermission({mode:'readwrite'}))!=='granted')return null;
   const es=[],re=k==='src'?/\.(pdf|docx)$/i:/\.pdf$/i,lm=new Map();
-  for await(const [n,e] of h.entries()) if(e.kind==='file'&&re.test(n)&&!n.startsWith('~$'))es.push([n,e]);
+  const js=new Set();
+  for await(const [n,e] of h.entries()){if(e.kind!=='file'||n.startsWith('~$'))continue;if(re.test(n))es.push([n,e]);else if(k==='src'&&/\.json$/i.test(n))js.add(n.toLowerCase())}
   if(k==='dst')await Promise.all(es.map(async([n,e])=>{try{lm.set(n,(await e.getFile()).lastModified)}catch{lm.set(n,0)}}));
   const byName=(a,b)=>a.localeCompare(b,'fr',{numeric:true});
   const names=es.map(x=>x[0]).sort(k==='dst'?(a,b)=>lm.get(b)-lm.get(a)||byName(a,b):byName);
-  return {names,sig:names.map(n=>n+(lm.get(n)||'')).join('|')};
+  if(k==='src')for(const n of names){const jn=n.replace(/\.(pdf|docx)$/i,'').toLowerCase()+'.json';if(!js.has(jn)){st.metaC.delete(n);continue}if(!st.metaC.get(n))st.metaC.set(n,await readMeta(n))}
+  return {names,sig:names.map(n=>n+(lm.get(n)||'')+(k==='src'&&st.metaC.get(n)?'*':'')).join('|')};
 }
 async function doList(prompt){
   for(const k of ['src','dst']){
@@ -187,7 +215,7 @@ function renderList(){
   }
   for(const n of fl){
     const li=document.createElement('li'),b=document.createElement('button');
-    b.textContent=n;b.title=n;b.className=(n===st.cur&&st.curDir===st.view?'cur ':'')+(!dst&&st.done.has(n)?'done':'');
+    b.textContent=n;b.title=n;const mm=dst?null:st.metaC.get(n);if(mm){const w=mm.expediteur_nom||mm.expediteur_email;if(w){b.title=n+'\nDe : '+w;const sp=document.createElement('span');sp.className='who';sp.textContent=' · '+w;b.append(sp)}}b.className=(n===st.cur&&st.curDir===st.view?'cur ':'')+(!dst&&st.done.has(n)?'done':'');
     b.onclick=()=>openFile(n,st.view);li.append(b);ul.append(li);
   }
 }
@@ -325,7 +353,9 @@ async function openFile(name,dir='src'){
   try{
     let buf=await(await(await st[dir].getFileHandle(name)).getFile()).arrayBuffer();
     if(/\.docx$/i.test(name)){say('Conversion du document Word en PDF…');buf=await docxToPdf(buf);if(tok!==st.tok)return}
-    st.bytes=buf;
+    st.bytes=buf;st.meta=dir==='src'?await readMeta(name):null;if(tok!==st.tok)return;
+    const who=st.meta&&(st.meta.expediteur_nom||st.meta.expediteur_email);
+    $('#cur').textContent=dir==='dst'?name+' (signé, lecture seule)':name+(who?' — de '+who:'');
     const pdf=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
     if(tok!==st.tok)return;
     const v=$('#viewer');v.innerHTML='';st.pages=[];let found=null;const ref=norm($('#ref').value),last=ref.split(' ').pop();
@@ -347,15 +377,16 @@ async function openFile(name,dir='src'){
     }
     if(tok!==st.tok)return;
     if(dir==='dst'){say('Document signé (lecture seule).');labels();return}
+    const ci=await clsPreview(st.meta);if(tok!==st.tok)return;
     const w=szW();
     if(found){
       const h=w*(st.sig?st.sig.h/st.sig.w:.4);
       st.pl={page:found.page,w,x:found.x+found.w/2-w/2,y:found.y+found.h*.85};
-      say(`Nom repéré en page ${found.page+1}. Ajustez la signature si besoin.`);
+      say(`Nom repéré en page ${found.page+1}. Ajustez la signature si besoin.${ci}`);
     }else{
       const pg=st.pages[st.pages.length-1];
       st.pl={page:st.pages.length-1,w,x:pg.wPt*.5,y:pg.hPt*.12};
-      say('Nom non repéré : cliquez sur la page pour placer la signature.','err');
+      say('Nom non repéré : cliquez sur la page pour placer la signature.'+ci,'err');
     }
     drawOv();labels();
     if(st.convWarn){st.convWarn=false;say('⚠ La mise en page de ce Word semble incorrecte (éléments déplacés ou manquants). Exportez-le en PDF depuis Word, puis signez ce PDF.','err')}
@@ -427,6 +458,63 @@ $('#sigfile').onchange=async e=>{
 };
 
 // --- Signer + déplacer ---
+// >>> CLASSEMENT
+const segs=p=>String(p||'').split(/[\\\/]+/).filter(Boolean);
+async function readMeta(name){
+  const base=name.replace(/\.(pdf|docx)$/i,'');
+  try{
+    const f=await(await st.src.getFileHandle(base+'.json')).getFile();
+    const j=JSON.parse((await f.text()).replace(/^\uFEFF/,''));
+    return j&&typeof j==='object'?j:null;
+  }catch{return null}
+}
+// retrouve, parmi les racines autorisées, le dossier désigné par un chemin (UNC ou lecteur) en comparant les noms de dossiers
+async function findDir(path,ask){
+  const s=segs(path);let denied=false;
+  for(const r of st.roots){
+    for(let i=0;i<s.length;i++){
+      if(norm(s[i])!==norm(r.name))continue;
+      try{
+        const ok=ask?await perm(r):(await r.queryPermission({mode:'readwrite'}))==='granted';
+        if(!ok){denied=true;continue}
+        let h=r;for(const x of s.slice(i+1))h=await h.getDirectoryHandle(x);
+        return {h,denied:false};
+      }catch{}
+    }
+  }
+  return {h:null,denied};
+}
+async function clsPreview(meta){
+  if(!$('#cls').checked)return '';
+  if(!meta||!meta.dossier_source)return ' ⚠ Pas de fichier JSON : pas de classement automatique.';
+  if(!st.roots.length)return ' ⚠ Classement : aucun dossier racine configuré (Paramètres).';
+  try{
+    const r=await findDir(meta.dossier_source,false);
+    if(r.h)return ` Classement prévu dans « ${r.h.name} » (dossier du Word).`;
+    return r.denied?' Classement : autorisation du dossier racine à confirmer à la signature.':' ⚠ Classement : dossier du Word introuvable depuis les racines configurées.';
+  }catch{return ''}
+}
+async function pickRoot(){
+  try{
+    const h=await showDirectoryPicker({id:'root',mode:'readwrite'});
+    for(const r of st.roots)if(await r.isSameEntry(h)){say('Ce dossier racine est déjà ajouté.');return}
+    st.roots.push(h);await kv('set','roots',st.roots);renderRoots();say(`Racine « ${h.name} » ajoutée.`,'ok');
+  }catch(e){if(e.name!=='AbortError')say(e.message,'err')}
+}
+function renderRoots(){
+  const d=$('#roots');d.innerHTML='';
+  if(!st.roots.length){d.innerHTML='<div class="empty">aucune</div>';return}
+  st.roots.forEach((r,i)=>{
+    const row=document.createElement('div');row.className='rt';
+    const sp=document.createElement('span');sp.textContent=r.name;sp.title=r.name;
+    const b=document.createElement('button');b.textContent='×';b.title='Retirer cette racine';
+    b.onclick=async()=>{st.roots.splice(i,1);await kv('set','roots',st.roots);renderRoots()};
+    row.append(sp,b);d.append(row);
+  });
+}
+// <<< CLASSEMENT
+
+// --- Signer + déplacer + classer ---
 async function sign(){
   if(!st.cur||!st.pl||!st.sig||!st.dst||st.curDir==='dst')return;
   const btn=$('#bSign');btn.disabled=true;
@@ -436,20 +524,50 @@ async function sign(){
     if(out===name&&await st.src.isSameEntry(st.dst)){say('Source et Destination identiques : choisissez un autre dossier ou un suffixe.','err');return}
     let exists=true;try{await st.dst.getFileHandle(out)}catch{exists=false}
     if(exists&&!confirm(`« ${out} » existe déjà dans Destination. Le remplacer ?`))return;
+    // dossier source du Word (d'après le JSON de la macro)
+    const meta=await readMeta(name),wantCls=$('#cls').checked;
+    let cdir=null,cwhy='',cdone=false;
+    if(wantCls){
+      if(!meta||!meta.dossier_source)cwhy='pas de fichier JSON associé';
+      else if(!st.roots.length)cwhy='aucun dossier racine configuré';
+      else{
+        const r=await findDir(meta.dossier_source,true);
+        if(!r.h)cwhy=r.denied?'accès au dossier racine refusé':'dossier du Word introuvable depuis les racines configurées';
+        else if(await r.h.isSameEntry(st.dst))cdone=true;
+        else cdir=r.h;
+      }
+    }
+    if(cdir){
+      let ce=true;try{await cdir.getFileHandle(out)}catch{ce=false}
+      if(ce&&!confirm(`« ${out} » existe déjà dans le dossier source du Word (${cdir.name}). Le remplacer ?`))return;
+    }
     const doc=await PDFLib.PDFDocument.load(st.bytes,{ignoreEncryption:true});
     const img=await doc.embedPng(st.sig.buf.slice(0));
     const pl=st.pl,h=pl.w*st.sig.h/st.sig.w;
     doc.getPage(pl.page).drawImage(img,{x:pl.x,y:pl.y,width:pl.w,height:h});
     const bytes=await doc.save();
     const w=await(await st.dst.getFileHandle(out,{create:true})).createWritable();
-    await w.write(bytes);await w.close();st.signed.push(out);mailBtn();
+    await w.write(bytes);await w.close();
+    if(cdir){
+      try{const w2=await(await cdir.getFileHandle(out,{create:true})).createWritable();await w2.write(bytes);await w2.close();cdone=true}
+      catch(e){cwhy='écriture impossible ('+e.message+')'}
+    }
+    st.signed.push({out,mail:(meta&&meta.expediteur_email)||'',nom:(meta&&meta.expediteur_nom)||'',dossier:(meta&&meta.dossier_source)||'',classe:cdone});
+    persist();mailBtn();
     const idx=st.files.indexOf(name);
-    if($('#del').checked){await st.src.removeEntry(name);await list()}else{st.done.add(name);renderList();await list()}
-    say(`« ${out} » signé et enregistré dans ${st.dst.name}.`,'ok');
+    if($('#del').checked){
+      await st.src.removeEntry(name);st.metaC.delete(name);
+      const base=name.replace(/\.(pdf|docx)$/i,'');
+      if(meta&&!st.files.some(f=>f!==name&&f.replace(/\.(pdf|docx)$/i,'').toLowerCase()===base.toLowerCase())){try{await st.src.removeEntry(base+'.json')}catch{}}
+      await list();
+    }else{st.done.add(name);renderList();await list()}
+    const msg=`« ${out} » signé et enregistré dans ${st.dst.name}`+(cdone?' et classé dans le dossier du Word.':(cwhy?`. ⚠ Non classé : ${cwhy}.`:'.'));
+    const mc=cwhy?'err':'ok';
+    say(msg,mc);
     const next=$('#del').checked?st.files[idx]:st.files[idx+1];
     if(next)await openFile(next);
-    else{st.cur=null;st.pl=null;$('#bMail').classList.add('main');$('#cur').textContent='Aucun document ouvert';$('#viewer').innerHTML='<div id="hint">Tous les documents sont signés. Vous pouvez prévenir les destinataires avec « Notifier par e-mail ».</div>';labels()}
-    say(`« ${out} » signé et enregistré dans ${st.dst.name}.`,'ok');
+    else{st.cur=null;st.pl=null;$('#bMail').classList.add('main');$('#cur').textContent='Aucun document ouvert';$('#viewer').innerHTML='<div id="hint">Tous les documents sont signés. Vous pouvez prévenir les gestionnaires avec « Notifier les gestionnaires ».</div>';labels()}
+    say(msg,mc);
   }catch(e){say('Échec : '+e.message,'err')}
   finally{labels()}
 }
@@ -470,19 +588,62 @@ function toLink(p){
   if(/^[a-z]:[\\/]/i.test(p))return 'file:///'+encodeURI(p.replace(/\\/g,'/'));
   return p;
 }
-function mailBtn(){const b=$('#bMail');b.disabled=!st.signed.length;b.textContent=st.signed.length?`Notifier par e-mail (${st.signed.length})`:'Notifier par e-mail'}
-$('#bMail').onclick=()=>{
-  const to=$('#to').value.split(/[;,]/).map(s=>s.trim()).filter(Boolean).join(';');
-  try{localStorage.setItem('to',$('#to').value.trim())}catch{}
-  if(!to){say('Saisissez au moins un destinataire.','err');$('#to').focus();return}
-  const n=st.signed.length,d=st.dst?st.dst.name:'Destination';
-  try{localStorage.setItem('dpath',$('#dpath').value.trim())}catch{}
-  const link=toLink($('#dpath').value);
-  const mk=k=>`Bonjour,\r\n\r\n${n>1?n+' documents ont été signés et sont disponibles':'1 document a été signé et est disponible'} dans le dossier « ${d} » :\r\n`+st.signed.slice(0,k).map(x=>'- '+x).join('\r\n')+(k<n?`\r\n- … et ${n-k} autre(s)`:'')+(link?`\r\n\r\nAccès au dossier : ${link}`:'')+'\r\n\r\nCordialement';
+// >>> NOTIF
+const persist=()=>kv('set','pending',st.signed).catch(()=>{});
+function mailBtn(){
+  const b=$('#bMail'),n=st.signed.length;
+  b.disabled=!n;b.textContent=n?`Notifier les gestionnaires (${n})`:'Notifier les gestionnaires';
+  if(!n)b.classList.remove('main');
+}
+// un groupe par gestionnaire (adresse de l'expéditeur du JSON) ; seuls ceux qui ont au moins un document signé existent
+function groups(){
+  const g=new Map();
+  for(const it of st.signed){
+    const k=(it.mail||'').toLowerCase();
+    if(!g.has(k))g.set(k,{mail:it.mail||'',nom:it.nom||'',items:[]});
+    g.get(k).items.push(it);
+  }
+  return [...g.values()];
+}
+function renderMail(){
+  const L=$('#mailList'),gs=groups();L.innerHTML='';
+  if(!gs.length){$('#dMail').close();return}
+  for(const g of gs){
+    const row=document.createElement('div');row.className='mg';
+    const t=document.createElement('div');t.className='t';
+    const h=document.createElement('div');
+    const who=g.nom||g.mail||'Expéditeur inconnu (sans fichier JSON)';
+    h.innerHTML='<strong></strong> <span class="who"></span>';
+    h.firstChild.textContent=who;
+    h.lastChild.textContent=(g.nom&&g.mail?'<'+g.mail+'> · ':'')+g.items.length+' document'+(g.items.length>1?'s':'');
+    const ul=document.createElement('ul');
+    for(const x of g.items){const li=document.createElement('li');li.textContent=x.out+(x.classe?'':' (non classé)');ul.append(li)}
+    t.append(h,ul);
+    const b=document.createElement('button');b.className='main';b.textContent='Notifier';
+    b.onclick=()=>sendGroup(g);
+    row.append(t,b);L.append(row);
+  }
+}
+function sendGroup(g){
+  const to=g.mail||$('#to').value.split(/[;,]/).map(s=>s.trim()).filter(Boolean).join(';');
+  try{localStorage.setItem('to',$('#to').value.trim());localStorage.setItem('dpath',$('#dpath').value.trim())}catch{}
+  if(!to){$('#mErr').textContent='Aucune adresse pour ce groupe : renseignez les destinataires par défaut dans les Paramètres.';return}
+  $('#mErr').textContent='';
+  const n=g.items.length,d=st.dst?st.dst.name:'Destination';
+  const dirs=[...new Set(g.items.map(x=>x.classe?x.dossier:null))];
+  const all=g.items.every(x=>x.classe)&&dirs.length===1&&dirs[0];
+  const dl=toLink($('#dpath').value);
+  const foot=all?`\r\n\r\nLes PDF signés ont été classés dans le dossier du document Word :\r\n${toLink(dirs[0])}`
+    :`\r\n\r\nLes PDF signés sont disponibles dans le dossier « ${d} »`+(dl?` :\r\n${dl}`:'.');
+  const mk=k=>`Bonjour,\r\n\r\n${n>1?n+' documents ont été signés :':'1 document a été signé :'}\r\n`+g.items.slice(0,k).map(x=>'- '+x.out).join('\r\n')+(k<n?`\r\n- … et ${n-k} autre(s)`:'')+foot+'\r\n\r\nCordialement';
   let k=n;while(k>1&&encodeURIComponent(mk(k)).length>1500)k--;
   location.href=`mailto:${to}?subject=${encodeURIComponent(n>1?'Documents signés':'Document signé')}&body=${encodeURIComponent(mk(k))}`;
-  st.signed=[];$('#bMail').classList.remove('main');mailBtn();
-};
+  st.signed=st.signed.filter(x=>!g.items.includes(x));persist();mailBtn();renderMail();
+}
+$('#bMail').onclick=()=>{if(!st.signed.length)return;$('#mErr').textContent='';renderMail();$('#dMail').showModal()};
+$('#mClose').onclick=()=>$('#dMail').close();
+$('#bRoot').onclick=pickRoot;
+// <<< NOTIF
 $('#bSign').onclick=sign;
 let ip=null;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();ip=e;$('#bInstall').hidden=false});
@@ -498,6 +659,9 @@ try{$('#to').value=localStorage.getItem('to')||''}catch{}
 try{$('#dpath').value=localStorage.getItem('dpath')||''}catch{}
 try{$('#prefix').value=localStorage.getItem('prefix')||''}catch{}
 $('#prefix').oninput=()=>{try{localStorage.setItem('prefix',$('#prefix').value)}catch{}};
+try{$('#cls').checked=localStorage.getItem('cls')!=='0'}catch{}
+$('#cls').onchange=()=>{try{localStorage.setItem('cls',$('#cls').checked?'1':'0')}catch{}};
+renderRoots();
 const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur,st.curDir||'src');else say('Ouvrez d\'abord un PDF.','err')};
 $('#bRef2').onclick=replace;
 $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
@@ -505,10 +669,12 @@ $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
   if(!window.showDirectoryPicker){
     $('#support').textContent='Navigateur non compatible : utilisez Microsoft Edge ou Google Chrome.';
     $('#support').style.color='var(--err)';
-    ['bSrc','bDst','bRef'].forEach(i=>$('#'+i).disabled=true);return;
+    ['bSrc','bDst','bRef','bRoot'].forEach(i=>$('#'+i).disabled=true);return;
   }
   try{
     st.src=await kv('get','src')||null;st.dst=await kv('get','dst')||null;
+    st.roots=(await kv('get','roots')||[]).filter(Boolean);const pn=await kv('get','pending');if(Array.isArray(pn))st.signed=pn.filter(x=>x&&typeof x==='object'&&x.out);
+    renderRoots();mailBtn();
     const s=await kv('get','sig');if(s&&s.buf)setSig(s.buf,s.w,s.h);
     $('#params').open=!(st.src&&st.dst&&s&&s.buf);
     labels();
