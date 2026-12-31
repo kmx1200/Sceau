@@ -41,7 +41,12 @@ details#params[open]>summary span:first-child{flex:1}
 .name.set{color:var(--ink)}
 label.chk{display:flex;gap:6px;align-items:flex-start;font-size:13px}
 input[type=text]{font:inherit;width:100%;padding:5px 7px;border:1px solid var(--bd);border-radius:4px}
-#sigprev{max-width:100%;max-height:70px;background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/12px 12px;border:1px solid var(--bd);border-radius:4px;display:none;margin-top:6px}
+#actions{display:flex;gap:14px;align-items:center;margin-left:auto}
+#sigs{display:flex;gap:8px}
+#sigs button{width:112px;height:50px;padding:3px;border:2px solid var(--bd);display:flex;align-items:center;justify-content:center;position:relative;font-size:12px;color:var(--mut)}
+#sigs button.on{border-color:var(--ok);box-shadow:0 0 0 2px rgba(27,122,75,.3)}
+#sigs button.on::after{content:'✓';position:absolute;top:-7px;right:-7px;width:17px;height:17px;border-radius:50%;background:var(--ok);color:#fff;font-size:11px;line-height:17px}
+#sigs img{max-width:100%;max-height:100%}
 #files{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
 #files button{width:100%;text-align:left;border-color:transparent;background:transparent;padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #files button:hover{background:#eef3f7}
@@ -80,7 +85,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <body>
 <aside>
   <div><h1>ATDSE Signature de PDF</h1><div class="empty" id="support"></div>
-    <div class="empty" id="ver" style="font-size:11px">Version V5.2</div>
+    <div class="empty" id="ver" style="font-size:11px">Version V5.3</div>
     <button id="bInstall" hidden style="margin-top:8px">Installer l'application</button></div>
 
   <details id="params" open>
@@ -93,9 +98,9 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
   </section>
 
   <section>
-    <h2>Image de signature</h2>
-    <div class="row"><button id="bSig">Choisir l'image…</button><span class="name" id="nSig">aucune</span></div>
-    <img id="sigprev" alt="Aperçu de la signature">
+    <h2>Images de signature</h2>
+    <div class="row"><button id="bSig0">Modèle 1…</button><span class="name" id="nSig0">aucune</span></div>
+    <div class="row" style="margin-top:6px"><button id="bSig1">Modèle 2…</button><span class="name" id="nSig1">aucune</span></div>
     <label class="chk" style="margin-top:6px"><input type="checkbox" id="tr" checked>Rendre le fond blanc transparent</label>
     <input type="file" id="sigfile" accept="image/png,image/jpeg,image/webp" hidden>
     <div style="margin-top:10px;font-size:13px">Nom de référence (la signature se place au-dessus)</div>
@@ -138,7 +143,8 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
   <div id="bar">
     <div id="cur">Aucun document ouvert</div>
     <div class="sz"><label for="sz">Taille de la signature</label><input type="range" id="sz" min="0" max="1000" step="1" value="544"></div>
-    <button id="bSign" class="main" disabled>Signer et déplacer</button>
+    <div id="actions"><div id="sigs" role="group" aria-label="Signature à utiliser"><button id="v0"></button><button id="v1"></button></div>
+    <button id="bSign" class="main" disabled>Signer et déplacer</button></div>
   </div>
   <div id="viewer"><div id="hint">Sélectionnez un PDF dans la liste. La signature se place automatiquement au-dessus du nom de référence ; faites-la glisser, ou cliquez sur la page pour la déplacer.</div></div>
 </main>
@@ -160,7 +166,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc='libs/pdf.worker.min.js';
 const $=s=>document.querySelector(s);
-const st={src:null,dst:null,sig:null,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0,signed:[],dfiles:[],view:'src',curDir:null,meta:null,metaC:new Map(),roots:[]};
+const st={src:null,dst:null,sig:null,sigs:[null,null],sel:0,files:[],done:new Set(),cur:null,bytes:null,pages:[],pl:null,ov:null,tok:0,signed:[],dfiles:[],view:'src',curDir:null,meta:null,metaC:new Map(),roots:[]};
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const szW=()=>40*Math.pow(10,$('#sz').value/1000);
 const say=(t,c='')=>{const s=$('#status');s.textContent=t;s.className=c};
@@ -433,15 +439,37 @@ $('#viewer').addEventListener('wheel',e=>{
 },{passive:false});
 
 // --- Image de signature ---
-function setSig(buf,w,h){
-  if(st.sig)URL.revokeObjectURL(st.sig.url);
-  st.sig={buf,w,h,url:URL.createObjectURL(new Blob([buf],{type:'image/png'}))};
-  const p=$('#sigprev');p.src=st.sig.url;p.style.display='block';$('#nSig').textContent='enregistrée';$('#nSig').classList.add('set');
-  drawOv();labels();
+const SIGK=['sig','sig2']; // « sig » : clé de l'ancienne version, reprise comme modèle 1
+let slot=0; // modèle en cours d'importation
+function showSigs(){
+  st.sig=st.sigs[st.sel];
+  st.sigs.forEach((g,i)=>{
+    const v=$('#v'+i),on=!!g&&i===st.sel;
+    v.classList.toggle('on',on);v.setAttribute('aria-pressed',on);
+    v.title=g?`Utiliser la signature ${i+1}`:`Ajouter le modèle de signature ${i+1}`;
+    if(g)v.replaceChildren(Object.assign(document.createElement('img'),{src:g.url,alt:`Signature ${i+1}`}));
+    else v.textContent=`+ Modèle ${i+1}`;
+    const n=$('#nSig'+i);n.textContent=g?'enregistrée':'aucune';n.classList.toggle('set',!!g);
+  });
+  if(st.sig)drawOv();
+  labels();
 }
-$('#bSig').onclick=()=>$('#sigfile').click();
+function setSig(i,buf,w,h){
+  if(st.sigs[i])URL.revokeObjectURL(st.sigs[i].url);
+  st.sigs[i]={buf,w,h,url:URL.createObjectURL(new Blob([buf],{type:'image/png'}))};
+  showSigs();
+}
+function selectSig(i){
+  st.sel=i;try{localStorage.setItem('sigSel',i)}catch{}
+  showSigs();
+}
+const pickSig=i=>{slot=i;$('#sigfile').click()};
+[0,1].forEach(i=>{
+  $('#bSig'+i).onclick=()=>pickSig(i);
+  $('#v'+i).onclick=()=>st.sigs[i]?selectSig(i):pickSig(i);
+});
 $('#sigfile').onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;
+  const f=e.target.files[0],i=slot;if(!f)return;
   try{
     const bmp=await createImageBitmap(f),c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;
     const x=c.getContext('2d');x.drawImage(bmp,0,0);
@@ -452,8 +480,8 @@ $('#sigfile').onchange=async e=>{
     }
     const blob=await new Promise(r=>c.toBlob(r,'image/png'));
     const buf=await blob.arrayBuffer();
-    await kv('set','sig',{buf:buf.slice(0),w:c.width,h:c.height});
-    setSig(buf,c.width,c.height);say('Signature enregistrée sur ce poste.','ok');
+    await kv('set',SIGK[i],{buf:buf.slice(0),w:c.width,h:c.height});
+    setSig(i,buf,c.width,c.height);selectSig(i);say(`Modèle de signature ${i+1} enregistré sur ce poste.`,'ok');
   }catch(err){say('Image illisible : '+err.message,'err')}
   e.target.value='';
 };
@@ -551,6 +579,7 @@ async function ranger(items){
 async function sign(){
   if(!st.cur||!st.pl||!st.sig||!st.dst||st.curDir==='dst')return;
   const btn=$('#bSign');btn.disabled=true;
+  const sg=st.sig; // modèle figé pendant la signature
   try{
     if(!await perm(st.dst)||!await perm(st.src)){say('Accès aux dossiers refusé.','err');return}
     const name=st.cur,out=$('#prefix').value.trim().replace(/[<>:"\/\\|?*]/g,'')+name.replace(/\.(pdf|docx)$/i,'')+'.pdf';
@@ -560,8 +589,8 @@ async function sign(){
     // le JSON (expéditeur, dossier source du Word) est mémorisé : le rangement a lieu à la notification
     const meta=await readMeta(name);
     const doc=await PDFLib.PDFDocument.load(st.bytes,{ignoreEncryption:true});
-    const img=await doc.embedPng(st.sig.buf.slice(0));
-    const pl=st.pl,h=pl.w*st.sig.h/st.sig.w;
+    const img=await doc.embedPng(sg.buf.slice(0));
+    const pl=st.pl,h=pl.w*sg.h/sg.w;
     doc.getPage(pl.page).drawImage(img,{x:pl.x,y:pl.y,width:pl.w,height:h});
     const bytes=await doc.save();
     const w=await(await st.dst.getFileHandle(out,{create:true})).createWritable();
@@ -723,6 +752,7 @@ renderRoots();
 const replace=()=>{try{localStorage.setItem('ref',$('#ref').value.trim())}catch{}if(st.cur)openFile(st.cur,st.curDir||'src');else say('Ouvrez d\'abord un PDF.','err')};
 $('#bRef2').onclick=replace;
 $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
+showSigs();
 (async()=>{
   if(!window.showDirectoryPicker){
     $('#support').textContent='Navigateur non compatible : utilisez Microsoft Edge ou Google Chrome.';
@@ -733,8 +763,10 @@ $('#ref').onkeydown=e=>{if(e.key==='Enter')replace()};
     st.src=await kv('get','src')||null;st.dst=await kv('get','dst')||null;
     st.roots=(await kv('get','roots')||[]).filter(Boolean);const pn=await kv('get','pending');if(Array.isArray(pn))st.signed=pn.filter(x=>x&&typeof x==='object'&&x.out);
     renderRoots();mailBtn();
-    const s=await kv('get','sig');if(s&&s.buf)setSig(s.buf,s.w,s.h);
-    $('#params').open=!(st.src&&st.dst&&s&&s.buf);
+    for(let i=0;i<2;i++){const g=await kv('get',SIGK[i]);if(g&&g.buf)setSig(i,g.buf,g.w,g.h)}
+    let sel=0;try{sel=localStorage.getItem('sigSel')==='1'?1:0}catch{}
+    st.sel=st.sigs[sel]?sel:st.sigs[0]?0:1;showSigs();
+    $('#params').open=!(st.src&&st.dst&&st.sig);
     labels();
     if(st.src){
       if(await st.src.queryPermission({mode:'readwrite'})==='granted')await list(false);
